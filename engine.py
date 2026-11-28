@@ -110,10 +110,56 @@ def _poly(p, n=200):
             z = seg.point(i / (n // max(1, len(p)) + 1)); pts.append((z.real, z.imag))
     return pts
 
+
+def _match_panels(paths, spec):
+    """Match each SVG path to its GarmentCode panel (exact vertex match, y flipped). Returns list of (panel_name or None)."""
+    def nrm(pts):
+        mx = min(p[0] for p in pts); my = min(p[1] for p in pts); return [(x-mx, y-my) for x, y in pts]
+    out, used = [], set()
+    for p in paths:
+        segs = nrm([(s.start.real, s.start.imag) for s in p]); hit = None
+        for n, pan in spec["panels"].items():
+            if n in used or len(pan["edges"]) != len(p): continue
+            v = pan["vertices"]
+            st = nrm([(v[e["endpoints"][0]][0], -v[e["endpoints"][0]][1]) for e in pan["edges"]])
+            if all(abs(a[0]-b[0]) < 0.2 and abs(a[1]-b[1]) < 0.2 for a, b in zip(segs, st)): hit = n; break
+        if hit: used.add(hit)
+        out.append(hit)
+    return out
+
+NICE = {"ftorso": "front bodice", "btorso": "back bodice", "skirt_front": "skirt front", "skirt_back": "skirt back"}
+def _nice(n):
+    if not n: return ""
+    side = "left " if n.startswith("left_") else "right " if n.startswith("right_") else ""
+    base = n.split("_", 1)[1] if side else n
+    return (side + NICE.get(base, base.replace("_", " "))).strip()
+
+def _notches(q, panel, spec, min_len=10.0):
+    """Notch ticks (x, y, nx, ny) at the middle of long edges that are sewn to ANOTHER piece. Outward normal (n) points away from the piece."""
+    edges = set()
+    for a, b in spec["stitches"]:
+        if a["panel"] != b["panel"]:
+            for s in (a, b):
+                if s["panel"] == panel: edges.add(s["edge"])
+    xs = [c.real for seg in q for c in (seg.start,)]; ys = [c.imag for seg in q for c in (seg.start,)]
+    cx, cy = sum(xs)/len(xs), sum(ys)/len(ys); out = []
+    for k in sorted(edges):
+        if k >= len(q): continue
+        seg = q[k]
+        if seg.length() < min_len: continue
+        z = seg.point(0.5); t = seg.unit_tangent(0.5); nx, ny = t.imag, -t.real
+        if (z.real - cx) * nx + (z.imag - cy) * ny < 0: nx, ny = -nx, -ny
+        out.append((z.real, z.imag, nx, ny))
+    return out
+
 def pieces_from_svg(svg, seam_cm=0.0):
     paths, _ = svg2paths(svg)
     out = []
-    for p in paths:
+    import glob, json
+    specs = glob.glob(os.path.join(os.path.dirname(svg), "*_specification.json"))
+    spec = json.load(open(specs[0]))["pattern"] if specs else None
+    names = _match_panels(paths, spec) if spec else [None] * len(paths)
+    for p, pname in zip(paths, names):
         q, ang = _rot_min(p); x0, y0, x1, y1 = _bbox(q)
         q = q.translated(complex(-x0, -y0))
         poly = _poly(q)
@@ -121,7 +167,11 @@ def pieces_from_svg(svg, seam_cm=0.0):
         if seam_cm > 0:
             g = Polygon(poly).buffer(0).buffer(seam_cm, join_style=2, mitre_limit=3)
             sa = list(g.exterior.coords)
-        out.append({"path": q, "poly": poly, "sa": sa, "ang": ang})
+        notches = []
+        try:
+            if spec and pname: notches = _notches(q, pname, spec)
+        except Exception: notches = []
+        out.append({"path": q, "poly": poly, "sa": sa, "ang": ang, "name": _nice(pname), "notches": notches})
     return out
 
 def grain(pc):
@@ -156,12 +206,14 @@ def layout_svg(pieces, width, seam_cm, label, dst):
         if pc["sa"]:
             pts = " ".join(f"{x+dx:.2f},{y+dy:.2f}" for x, y in pc["sa"])
             o.append(f'<polygon points="{pts}" fill="none" stroke="#c00" stroke-width="0.06" stroke-dasharray="0.6 0.4"/>')
+        for (nx0, ny0, nnx, nny) in pc.get("notches", []):
+            o.append(f'<line x1="{nx0+dx:.2f}" y1="{ny0+dy:.2f}" x2="{nx0+dx+nnx*0.8:.2f}" y2="{ny0+dy+nny*0.8:.2f}" stroke="black" stroke-width="0.12"/>')
         gx, gy, gdx, gdy = grain(pc); gx += dx; gy += dy
         o.append(f'<line x1="{gx-gdx:.2f}" y1="{gy-gdy:.2f}" x2="{gx+gdx:.2f}" y2="{gy+gdy:.2f}" stroke="#036" stroke-width="0.1"/>')
         for sgn in (1, -1):   # arrow heads
             tx, ty = gx + sgn*gdx, gy + sgn*gdy; ux, uy = -sgn*gdx, -sgn*gdy; n = math.hypot(ux, uy) or 1; ux, uy = ux/n, uy/n
             o.append(f'<polyline points="{tx+ (ux*1.2 - uy*0.5):.2f},{ty + (uy*1.2 + ux*0.5):.2f} {tx:.2f},{ty:.2f} {tx + (ux*1.2 + uy*0.5):.2f},{ty + (uy*1.2 - ux*0.5):.2f}" fill="none" stroke="#036" stroke-width="0.1"/>')
-        o.append(f'<text x="{px + w/2 + 1.5:.1f}" y="{py + h/2 - 1:.1f}" font-size="1.4" fill="#444">{label} #{i}  cut 1</text>')
+        o.append(f'<text x="{px + w/2 + 1.5:.1f}" y="{py + h/2 - 1:.1f}" font-size="1.4" fill="#444">{label} #{i} {pc.get("name","")}  cut 1</text>')
         o.append(f'<text x="{px + w/2 + 1.5:.1f}" y="{py + h/2 + 0.8:.1f}" font-size="1.1" fill="#036">grain line</text>')
     o.append("</svg>"); open(dst, "w").write("\n".join(o))
     return placed, W, H
@@ -201,11 +253,13 @@ def tile_pdf(svg_path, pdf_path, dpi=100, margin_cm=1.0, paper="A4"):
 
 def write_dxf(placed, dst):
     doc = ezdxf.new("R2010", setup=True); doc.units = ezdxf.units.CM; msp = doc.modelspace()
-    doc.layers.add("CUT", color=7); doc.layers.add("SEAM_ALLOWANCE", color=1)
+    doc.layers.add("CUT", color=7); doc.layers.add("SEAM_ALLOWANCE", color=1); doc.layers.add("NOTCH", color=3)
     for i, (pc, dx, dy, *_r) in enumerate(placed, 1):
         msp.add_lwpolyline([(x+dx, -(y+dy)) for x, y in pc["poly"]], close=True, dxfattribs={"layer": "CUT"})
         if pc["sa"]:
             msp.add_lwpolyline([(x+dx, -(y+dy)) for x, y in pc["sa"]], close=True, dxfattribs={"layer": "SEAM_ALLOWANCE"})
+        for (a, b, nx, ny) in pc.get("notches", []):
+            msp.add_line((a+dx, -(b+dy)), (a+dx+nx*0.8, -(b+dy+ny*0.8)), dxfattribs={"layer": "NOTCH"})
     doc.saveas(dst)
 
 def fabric_length(pieces, seam_cm):
@@ -251,10 +305,12 @@ def write_aama(placed, dst, garment, size):
         msp.add_polyline2d(pts, close=True, dxfattribs={"layer": "1"})
         if pc["sa"]:
             msp.add_polyline2d([(x+dx, -(y+dy)) for x, y in pc["sa"]], close=True, dxfattribs={"layer": "7"})
+        for (a, b, nx, ny) in pc.get("notches", []):
+            msp.add_line((a+dx, -(b+dy)), (a+dx+nx*0.8, -(b+dy+ny*0.8)), dxfattribs={"layer": "4"})
         cx, cy = px + w/2, -(py + h/2)
         gx, gy, gdx, gdy = grain(pc)
         msp.add_line((gx+dx-gdx, -(gy+dy-gdy)), (gx+dx+gdx, -(gy+dy+gdy)), dxfattribs={"layer": "14"})
-        for j, t in enumerate((f"Piece Name: {garment}_{i}", f"Size: {size}", "Quantity: 1", "Annotation: cut 1 (check grain)")):
+        for j, t in enumerate((f"Piece Name: {(pc.get('name') or 'piece').replace(' ', '_')}_{i}", f"Size: {size}", "Quantity: 1", "Annotation: cut 1 (check grain)")):
             msp.add_text(t, dxfattribs={"layer": "8", "height": 1.0, "insert": (cx - 6, cy - 2 - j*1.4)})
     doc.saveas(dst)
 
