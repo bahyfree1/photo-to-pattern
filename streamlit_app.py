@@ -142,9 +142,56 @@ with right:
             except Exception as e:
                 st.error(f"Could not build this combination: {e}"); st.stop()
         st.session_state.result = (prev, open(z, "rb").read(), info)
+        st.session_state.ctx = {"garment": garment, "body": body, "fit": fit_c, "fabric": fabric, "seam_cm": seam, "paper": paper, "sizes": list(sizes), "options": {k: str(v) for k, v in opts.items()}}
     if "result" in st.session_state:
         prev, zbytes, info = st.session_state.result
         st.image(prev, caption="Preview of the first size (files are real scale)")
         st.text(info)
         st.download_button("Download zip (SVG, tiled PDF, DXF, AAMA-style DXF, guide)", zbytes, "pattern_files.zip", "application/zip")
 st.caption("Limits: simple garment families only (no pockets, collar stands, cuffs, pleats, linings). Dresses, jumpsuit, kaftan and coat are drafted from GarmentCode parts: see the Reliability line per garment. No wrap dress, no kids sizes yet. Sizes are typical values you can edit, not a standard. Grading = a fresh draft per size, not point-by-point rules. DXF opens in most CAD/pattern software; the AAMA-style DXF is untested with Gerber AccuMark.")
+
+
+# ---------------- feedback (private: stored server-side, not shown to other testers) ----------------
+import datetime, secrets as _sec
+def _fb_conf():
+    try: return st.secrets["FEEDBACK_REPO"], st.secrets["FEEDBACK_TOKEN"]
+    except Exception: return None
+def _fb_put(repo, token, path, data):
+    req = urllib.request.Request(f"https://api.github.com/repos/{repo}/contents/{path}", method="PUT",
+        data=json.dumps({"message": "feedback", "content": base64.b64encode(data).decode()}).encode(),
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "User-Agent": "photo-to-pattern"})
+    urllib.request.urlopen(req, timeout=60).read()
+def _fb_save(conf, text, files, ctx, contact):
+    repo, token = conf
+    folder = "feedback/" + datetime.datetime.utcnow().strftime("%Y%m%d-%H%M%S") + "-" + _sec.token_hex(3)
+    md = "# Feedback\n\n" + (text.strip() or "(no text)") + "\n\n## Contact (optional)\n" + (contact.strip() or "-") + "\n\n## Context\n```json\n" + json.dumps(ctx or {}, indent=1) + "\n```\n"
+    _fb_put(repo, token, folder + "/feedback.md", md.encode())
+    for i, (name, data) in enumerate(files):
+        safe = "".join(c if c.isalnum() or c in "._-" else "_" for c in name)[:60] or "file"
+        _fb_put(repo, token, f"{folder}/{i+1}_{safe}", data)
+    return folder
+
+st.divider()
+st.subheader("Send feedback")
+conf = _fb_conf()
+st.caption("Tell us what is wrong or what to fix: type, attach a photo/file, and/or send a voice note. Feedback goes to a private inbox: other testers cannot see it. Do not include anything secret.")
+if not conf:
+    st.info("Feedback sending is not switched on yet on this server. Please try again later.")
+with st.form("fb", clear_on_submit=True):
+    fb_text = st.text_area("What happened? What should be different?", height=120)
+    fb_files = st.file_uploader("Photos or files (optional)", accept_multiple_files=True)
+    fb_voice_up = st.file_uploader("Voice note file (optional)", type=["mp3", "m4a", "wav", "ogg", "aac", "webm"], key="fb_vu")
+    fb_rec = st.audio_input("Or record a voice note (optional)") if hasattr(st, "audio_input") else None
+    fb_contact = st.text_input("How can we reach you? (optional)")
+    fb_go = st.form_submit_button("Send feedback", disabled=not conf)
+if fb_go and conf:
+    items = [(f.name, f.getvalue()) for f in (fb_files or [])]
+    if fb_voice_up: items.append((fb_voice_up.name, fb_voice_up.getvalue()))
+    if fb_rec: items.append(("recording.wav", fb_rec.getvalue()))
+    if not (fb_text.strip() or items): st.warning("Write something or attach a file first.")
+    elif sum(len(d) for _, d in items) > 25_000_000: st.error("Too big (25 MB max in total).")
+    else:
+        try:
+            _fb_save(conf, fb_text, items, st.session_state.get("ctx"), fb_contact); st.success("Thank you, feedback sent.")
+        except Exception as e:
+            st.error("Could not send feedback right now. Please try again later.")
