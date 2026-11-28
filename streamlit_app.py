@@ -117,6 +117,20 @@ with left:
             fl = st.slider("Leg flare (0.5 tapered, 1.0 straight, 1.2 flared)", 0.5, 1.2, 1.0, 0.05); opts["pants.flare"] = fl
             if fl != 1.0: vstat.append(("Leg flare", "Solid"))
     if vstat: st.caption("Variants chosen: " + "; ".join(f"{a} [{b}]" for a, b in vstat))
+
+    # ---- exact length in cm (solved per size against the body) ----
+    LKEY = {"PencilSkirt": "pencil-skirt.length", "Skirt2": "skirt.length", "SkirtCircle": "flare-skirt.length", "AsymmSkirtCircle": "flare-skirt.length",
+            "SkirtManyPanels": "flare-skirt.length", "SkirtLevels": "levels-skirt.length", "GodetSkirt": "skirt.length"}
+    pre_ = engine.PRESETS[garment]; bot = opts.get("meta.bottom", pre_.get("meta.bottom")); cmspec = None
+    if garment in engine.UPPER and not pre_.get("meta.bottom"): cmspec = ("Top length in cm (shoulder to hem)", "shirt.length", 0.8, 3.5, 65)
+    elif bot in LKEY: cmspec = ("Skirt length in cm (waist to hem)", LKEY[bot], 0.2, 0.95, 60)
+    elif garment == "Trousers": cmspec = ("Trouser outer length in cm (waist to hem, about 105 max)", "pants.length", 0.2, 1.1, 100)
+    elif garment == "Shorts": cmspec = ("Shorts outer length in cm (waist to hem)", "pants.length", 0.2, 0.6, 45)
+    if cmspec:
+        if st.checkbox("Set the length in cm (fitted to each size's body)"):
+            cmv = st.number_input(cmspec[0], 15, 130, cmspec[4])
+            opts["__cm__"] = {"key": cmspec[1], "cm": float(cmv), "lo": cmspec[2], "hi": cmspec[3]}
+            st.caption("The length is solved for each size separately. If it hits the limit of the draft, the info line shows the length actually drafted.")
 with right:
     st.subheader("3. Sizes and measurements")
     chart = engine.SIZES[body]
