@@ -1,4 +1,4 @@
-# Photo to Pattern (prototype)
+# Photo to Pattern (beta)
 Free web tool: choose a garment (or let a photo suggest it), set style and measurements, get a real-scale sewing pattern as SVG, A4-tiled PDF, DXF and an AAMA-style DXF, for several sizes at once, with optional seam allowance.
 
 Pattern geometry: [GarmentCode](https://github.com/maria-korosteleva/GarmentCode) (MIT, ETH Zurich), shipped unchanged in `vendor_GarmentCode.b64.txt` (base64 of a tar.xz, unpacked at startup; its MIT license is inside).
@@ -8,3 +8,13 @@ Limits: draft quality, simple garment families, no pockets/cuffs/pleats/lining, 
 Web app (Streamlit): `pip install -r requirements.txt && streamlit run streamlit_app.py`
 Alternative Gradio UI: `pip install gradio pandas && python app.py`
 Optional photo auto-reading: set env var `GEMINI_API_KEY` (free key from Google AI Studio) as a secret (`GEMINI_API_KEY`); without it the tool works with manual options.
+
+## Features
+18 garment types (tops, trousers, skirts, 6 dresses, jumpsuit, kaftan/abaya, coat), each labelled Solid or Approximate. Style variants (necklines, sleeves, skirt shapes, fit), set a length in cm per size, notches and piece names, women EU 32-54 and men XS-3XL size charts, tiled A4/Letter/A3 PDF. DXF output is checked with ezdxf (no audit errors, closed outlines, real cm scale); the AAMA-style DXF has not been tested in Gerber AccuMark. Not done: kids sizes, wrap dress, piece editing.
+
+## Feedback
+The app has a private feedback form. Submissions go to a private repository, not shown to other testers.
+
+## Licences and credits
+- GarmentCode (MIT, ETH Zurich): see LICENSE-GarmentCode.txt.
+- Ideas about ease and workflow were studied from public docs only. No proprietary code or assets are used. FreeSewing (MIT) and Seamly2D (GPL-3+, no code copied) were reviewed for approach only.
