@@ -48,7 +48,7 @@ with left:
             length = engine.PRESETS[garment]["shirt.length"]
         else:
             length = st.slider("Top length (1.2 waist, 1.9 hip, 2.5 tunic, 3.5 maxi)", 0.8, 3.5, float(engine.PRESETS[garment].get("shirt.length", r.get("shirt_length", 1.9))), 0.05)
-        sleeve = st.slider("Sleeve length (0 sleeveless, 0.3 short, 1.0 long)", 0.0, 1.2, float(r.get("sleeve", 0.3)), 0.05)
+        sleeve = st.slider("Sleeve length (0 sleeveless, 0.3 short, 1.0 long)", 0.0, 1.2, float(r.get("sleeve", 0.0 if engine.PRESETS[garment].get("sleeve.sleeveless") else engine.PRESETS[garment].get("sleeve.length", 0.3))), 0.05)
         neck = st.selectbox("Neckline", NECKS, index=NECKS.index(r["neck"]) if r.get("neck") in NECKS else 1)
         depth = st.slider("Neckline depth", 0.3, 2.0, float(r.get("neck_depth", 0.9)), 0.05)
         opts = {"shirt.length": length, "shirt.width": fit, "collar.f_collar": neck, "collar.fc_depth": depth}
