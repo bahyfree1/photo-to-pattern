@@ -314,6 +314,23 @@ def write_aama(placed, dst, garment, size):
             msp.add_text(t, dxfattribs={"layer": "8", "height": 1.0, "insert": (cx - 6, cy - 2 - j*1.4)})
     doc.saveas(dst)
 
+
+def _tallest_cm(garment, opts, body_name, meas):
+    wd = tempfile.mkdtemp()
+    try:
+        svg = make_svg(garment, opts, body_name, meas, wd)
+        paths, _ = svg2paths(svg)
+        return max((_bbox(p)[3] - _bbox(p)[1]) for p in paths)
+    finally: shutil.rmtree(wd, ignore_errors=True)
+
+def solve_length(garment, opts, body_name, meas, key, target_cm, lo, hi):
+    """Find the GarmentCode length fraction (opts[key]) whose tallest piece is target_cm tall for THIS body (linear solve + check)."""
+    a, b = lo + (hi - lo) * 0.3, lo + (hi - lo) * 0.7
+    ha = _tallest_cm(garment, {**opts, key: a}, body_name, meas); hb = _tallest_cm(garment, {**opts, key: b}, body_name, meas)
+    if abs(hb - ha) < 1e-6: return a, ha
+    x = a + (target_cm - ha) * (b - a) / (hb - ha); x = min(max(x, lo), hi)
+    return x, _tallest_cm(garment, {**opts, key: x}, body_name, meas)
+
 def build(garment, opts, body_name, sizes, seam_cm, outdir, paper="A4", fabric="Woven"):
     """sizes: dict name -> dict(height,bust,waist,hips). Returns (preview_png, zip_path, info)."""
     os.makedirs(outdir, exist_ok=True)
@@ -321,7 +338,12 @@ def build(garment, opts, body_name, sizes, seam_cm, outdir, paper="A4", fabric="
     first = None; info = []
     for name, meas in sizes.items():
         wd = tempfile.mkdtemp(dir=outdir)
-        svg = make_svg(garment, opts, body_name, meas, wd)
+        o = dict(opts); note = ""
+        spec = o.pop("__cm__", None)
+        if spec:
+            x, got = solve_length(garment, o, body_name, meas, spec["key"], spec["cm"], spec["lo"], spec["hi"])
+            o[spec["key"]] = x; note = f" (length target {spec['cm']:.0f} cm, drafted {got:.0f} cm)"
+        svg = make_svg(garment, o, body_name, meas, wd)
         pcs = pieces_from_svg(svg, seam_cm)
         slug = re.sub(r"[^A-Za-z0-9]+", "_", garment).strip("_") + "_" + name
         sv = os.path.join(outdir, slug + ".svg")
@@ -330,7 +352,7 @@ def build(garment, opts, body_name, sizes, seam_cm, outdir, paper="A4", fabric="
         dxf = os.path.join(outdir, slug + ".dxf"); write_dxf(placed, dxf)
         aama = os.path.join(outdir, slug + "_AAMA.dxf"); write_aama(placed, aama, slug, name)
         for f in (sv, pdf, dxf, aama): zf.write(f, os.path.basename(f))
-        info.append(f"{name}: {n} {paper} pages, {len(pcs)} pieces")
+        info.append(f"{name}: {n} {paper} pages, {len(pcs)} pieces{note}")
         gp = os.path.join(outdir, slug + "_guide.txt"); open(gp, "w").write(guide_text(garment, name, pcs, seam_cm, fabric, meas)); zf.write(gp, os.path.basename(gp))
         if first is None:
             first = os.path.join(outdir, "preview.png")
