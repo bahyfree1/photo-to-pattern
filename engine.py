@@ -1,6 +1,6 @@
 """Pattern engine: design options + measurements -> pieces -> SVG / A4 PDF / DXF, with sizes and seam allowance.
 Pattern geometry by GarmentCode (MIT, ETH Zurich), shipped in vendor_GarmentCode.b64.txt."""
-import os, sys, io, re, yaml, zipfile, tempfile, shutil, math
+import os, sys, io, re, cmath, yaml, zipfile, tempfile, shutil, math
 HERE = os.path.dirname(os.path.abspath(__file__))
 GC = os.path.join(HERE, "vendor", "GarmentCode")
 if not os.path.isdir(GC):  # GarmentCode ships as base64 text (tar+xz) so the repo is plain-text files only
@@ -27,14 +27,24 @@ PRESETS = {
   "Trousers":       {"meta.upper": None, "meta.bottom": "Pants", "meta.wb": "StraightWB", "pants.length": 1.0},
   "Shorts":         {"meta.upper": None, "meta.bottom": "Pants", "meta.wb": "StraightWB", "pants.length": 0.45},
   "Skirt (straight)":{"meta.upper": None, "meta.bottom": "PencilSkirt", "meta.wb": "StraightWB"},
+  "Skirt (circle)": {"meta.upper": None, "meta.bottom": "SkirtCircle", "meta.wb": "StraightWB"},
   "Skirt (flared)": {"meta.upper": None, "meta.bottom": "Skirt2", "meta.wb": "StraightWB", "skirt.length": 0.35, "skirt.flare": 1.2},
 }
 UPPER = ("T-shirt", "Shirt (loose)", "Blouse (fitted)", "Jacket (approx.)")
 # Typical size tables (cm), editable in the UI. Rough industry-style values, not a standard.
+def _eu_women():
+    out = {}
+    for n in range(32, 56, 2):
+        out[f"EU {n}"] = (160 + min(14, (n-32)//2*1.5), 80 + (n-34)*2 if False else 76 + (n-32)*2, 58 + (n-32)*2, 82 + (n-32)*2)
+    return out
 SIZES = {
-  "female": {"XS": (160, 80, 62, 86), "S": (164, 84, 66, 90), "M": (168, 90, 72, 96), "L": (170, 98, 80, 104), "XL": (172, 106, 88, 112), "XXL": (174, 114, 96, 120)},
-  "male":   {"S": (172, 92, 80, 94), "M": (176, 100, 88, 100), "L": (180, 108, 96, 106), "XL": (183, 116, 104, 112), "XXL": (186, 124, 112, 118), "3XL": (188, 132, 120, 124)},
+  "female": {k: tuple(round(x) for x in v) for k, v in _eu_women().items()},
+  "male": {"XS": (170, 86, 72, 90), "S": (174, 94, 80, 96), "M": (178, 102, 88, 102), "L": (182, 110, 96, 108),
+           "XL": (185, 118, 104, 114), "XXL": (187, 126, 112, 120), "3XL": (189, 134, 120, 126)},
 }
+DEFAULT_PICK = {"female": "EU 38", "male": "M"}
+FITS = {"Fitted": 1.0, "Regular": 1.06, "Relaxed": 1.16, "Oversized": 1.3}
+PAPERS = {"A4": (21.0, 29.7), "US Letter": (21.59, 27.94), "A3": (29.7, 42.0)}
 
 def _setkey(design, dotted, val):
     node = design
@@ -70,8 +80,8 @@ def _rot_min(p):
     x0, y0, x1, y1 = _bbox(p); c = complex((x0+x1)/2, (y0+y1)/2); best = None
     for a in range(0, 180, 3):
         q = p.rotated(a, c); bx0, by0, bx1, by1 = _bbox(q); area = (bx1-bx0)*(by1-by0)
-        if best is None or area < best[0]: best = (area, q)
-    return best[1]
+        if best is None or area < best[0]: best = (area, q, a)
+    return best[1], best[2]
 
 def _poly(p, n=200):
     pts = []
@@ -84,15 +94,26 @@ def pieces_from_svg(svg, seam_cm=0.0):
     paths, _ = svg2paths(svg)
     out = []
     for p in paths:
-        q = _rot_min(p); x0, y0, x1, y1 = _bbox(q)
+        q, ang = _rot_min(p); x0, y0, x1, y1 = _bbox(q)
         q = q.translated(complex(-x0, -y0))
         poly = _poly(q)
         sa = None
         if seam_cm > 0:
             g = Polygon(poly).buffer(0).buffer(seam_cm, join_style=2, mitre_limit=3)
             sa = list(g.exterior.coords)
-        out.append({"path": q, "poly": poly, "sa": sa})
+        out.append({"path": q, "poly": poly, "sa": sa, "ang": ang})
     return out
+
+def grain(pc):
+    """Grainline = the original vertical direction of the piece, rotated with the piece. Returns (cx, cy, dx, dy) in piece coords."""
+    xs = [x for x, y in pc["poly"]]; ys = [y for x, y in pc["poly"]]
+    cx, cy = (min(xs)+max(xs))/2, (min(ys)+max(ys))/2
+    w, h = max(xs)-min(xs), max(ys)-min(ys)
+    d = 1j * cmath.exp(1j * math.radians(pc["ang"]))
+    if min(w, h) < 8:   # thin strip (waistband, tie): grain along its long side
+        d = 1 if w >= h else 1j
+    L = min(0.4 * max(w, h), 25.0)
+    return cx, cy, d.real * L, d.imag * L
 
 def pack(pieces, width, gap=2.5, seam=0.0):
     ps = []
@@ -115,25 +136,33 @@ def layout_svg(pieces, width, seam_cm, label, dst):
         if pc["sa"]:
             pts = " ".join(f"{x+dx:.2f},{y+dy:.2f}" for x, y in pc["sa"])
             o.append(f'<polygon points="{pts}" fill="none" stroke="#c00" stroke-width="0.06" stroke-dasharray="0.6 0.4"/>')
-        o.append(f'<text x="{px + w/2:.1f}" y="{py + h/2:.1f}" font-size="1.6" fill="grey" text-anchor="middle">{label} #{i}</text>')
+        gx, gy, gdx, gdy = grain(pc); gx += dx; gy += dy
+        o.append(f'<line x1="{gx-gdx:.2f}" y1="{gy-gdy:.2f}" x2="{gx+gdx:.2f}" y2="{gy+gdy:.2f}" stroke="#036" stroke-width="0.1"/>')
+        for sgn in (1, -1):   # arrow heads
+            tx, ty = gx + sgn*gdx, gy + sgn*gdy; ux, uy = -sgn*gdx, -sgn*gdy; n = math.hypot(ux, uy) or 1; ux, uy = ux/n, uy/n
+            o.append(f'<polyline points="{tx+ (ux*1.2 - uy*0.5):.2f},{ty + (uy*1.2 + ux*0.5):.2f} {tx:.2f},{ty:.2f} {tx + (ux*1.2 + uy*0.5):.2f},{ty + (uy*1.2 - ux*0.5):.2f}" fill="none" stroke="#036" stroke-width="0.1"/>')
+        o.append(f'<text x="{px + w/2 + 1.5:.1f}" y="{py + h/2 - 1:.1f}" font-size="1.4" fill="#444">{label} #{i}  cut 1</text>')
+        o.append(f'<text x="{px + w/2 + 1.5:.1f}" y="{py + h/2 + 0.8:.1f}" font-size="1.1" fill="#036">grain line</text>')
     o.append("</svg>"); open(dst, "w").write("\n".join(o))
     return placed, W, H
 
-def best_layout(pieces, seam_cm, label, dst):
+def best_layout(pieces, seam_cm, label, dst, paper="A4"):
     best = None
-    for w in (38, 57, 76, 95):
+    PW, PH = PAPERS[paper]
+    for k in (2, 3, 4, 5):
+        w = k * (PW - 2)
         _, W, H = layout_svg(pieces, w, seam_cm, label, dst)
-        n = len(range(0, math.ceil(W/19))) * len(range(0, math.ceil(H/27.7)))
+        n = math.ceil(W/(PW-2)) * math.ceil(H/(PH-2))
         if best is None or n < best[0]: best = (n, w)
     return layout_svg(pieces, best[1], seam_cm, label, dst)
 
-def tile_pdf(svg_path, pdf_path, dpi=100, margin_cm=1.0):
+def tile_pdf(svg_path, pdf_path, dpi=100, margin_cm=1.0, paper="A4"):
     txt = open(svg_path).read()
     w = float(re.search(r'width="([\d.]+)cm"', txt).group(1)); h = float(re.search(r'height="([\d.]+)cm"', txt).group(1))
     px = lambda cm: int(round(cm / 2.54 * dpi))
     png = cairosvg.svg2png(bytestring=txt.encode(), output_width=px(w), output_height=px(h), background_color="white")
     im = Image.open(io.BytesIO(png)).convert("L")
-    pw, ph = px(21.0), px(29.7); m = px(margin_cm); cw, chh = pw - 2*m, ph - 2*m
+    PW, PH = PAPERS[paper]; pw, ph = px(PW), px(PH); m = px(margin_cm); cw, chh = pw - 2*m, ph - 2*m
     pages = []
     cols = -(-im.width // cw); rows = -(-im.height // chh)
     for r in range(rows):
@@ -159,6 +188,40 @@ def write_dxf(placed, dst):
             msp.add_lwpolyline([(x+dx, -(y+dy)) for x, y in pc["sa"]], close=True, dxfattribs={"layer": "SEAM_ALLOWANCE"})
     doc.saveas(dst)
 
+def fabric_length(pieces, seam_cm):
+    """Rough fabric length (cm) for 110/140/150 cm wide fabric: pieces packed in rows, +10 percent."""
+    out = {}
+    for fw in (110, 140, 150):
+        try:
+            placed, W, H = pack(pieces, fw - 2)
+            out[fw] = round(H * 1.1 + 10, -1)
+        except Exception: out[fw] = None
+    return out
+
+STEPS = {
+ "top": ["Cut all pieces from the fabric (grain line parallel to the selvedge). Add seam allowance if the pieces were printed without it.",
+         "Mark darts and notches, sew the darts (if any) and press them toward the centre.", "Sew the shoulder seams, right sides together.",
+         "Finish the neckline edge (bias binding, facing or a narrow hem).", "Sew the sleeves into the armholes (or set the sleeve in flat, then close the side seams).",
+         "Sew the side seams and the sleeve seams in one pass, matching the underarm.", "Hem the sleeves and the bottom edge. Press everything."],
+ "trousers": ["Cut all pieces (grain line parallel to the selvedge).", "Sew the darts on the front and back pieces.", "Sew the inseams, then the side seams.",
+              "Sew the crotch seam from front to back in one line.", "Attach the waistband, add the closure (zip, button or elastic).", "Hem the legs. Press."],
+ "skirt": ["Cut all pieces (grain line parallel to the selvedge).", "Sew the darts (if any) and the side seams, leaving an opening for a zip if needed.",
+           "Attach the waistband and add the closure.", "Let a flared or circle skirt hang for 24 hours, then level and hem it. Press."],
+}
+def guide_text(garment, size, pcs, seam_cm, fabric, meas):
+    kind = "trousers" if garment in ("Trousers", "Shorts") else "skirt" if "Skirt" in garment else "top"
+    lines = [f"{garment} - size {size}  (height {meas.get('height')}, bust {meas.get('bust')}, waist {meas.get('waist')}, hips {meas.get('hips')} cm)",
+             f"Fabric type: {fabric}.  Seam allowance: {seam_cm} cm" + (" (dashed red line in the files)" if seam_cm else " (NOT included: add it when cutting)"), "",
+             "DRAFT PATTERN: sew a test garment (toile) in cheap fabric first.", "", "PIECES (cut 1 of each as drawn; left and right pieces are drawn separately)"]
+    for i, pc in enumerate(pcs, 1):
+        xs = [x for x, y in pc["poly"]]; ys = [y for x, y in pc["poly"]]
+        lines.append(f"  #{i}: about {max(xs)-min(xs):.0f} x {max(ys)-min(ys):.0f} cm")
+    fl = fabric_length(pcs, seam_cm)
+    lines += ["", "FABRIC (rough estimate, includes 10 percent, check against your layout):"] + [f"  {w} cm wide fabric: about {l:.0f} cm" for w, l in fl.items() if l]
+    lines += ["", "NOTIONS: thread; zip, buttons or elastic for the closure if your design needs one.", "", "STEPS"] + [f"  {i}. {t}" for i, t in enumerate(STEPS[kind], 1)]
+    lines += ["", "PRINTING: print the PDF at 100 percent (no scaling) and check the 10 x 10 cm square on page 1. Tape the pages together, row by row."]
+    return "\n".join(lines)
+
 def write_aama(placed, dst, garment, size):
     """AAMA/ASTM-style DXF (R12, layer 1 = piece outline, 7 = seam allowance, 8 = text, 14 = grain line).
     NOT verified against Gerber AccuMark in this build: if it does not import, use the plain DXF."""
@@ -169,12 +232,13 @@ def write_aama(placed, dst, garment, size):
         if pc["sa"]:
             msp.add_polyline2d([(x+dx, -(y+dy)) for x, y in pc["sa"]], close=True, dxfattribs={"layer": "7"})
         cx, cy = px + w/2, -(py + h/2)
-        msp.add_line((cx, cy - h/4), (cx, cy + h/4), dxfattribs={"layer": "14"})
+        gx, gy, gdx, gdy = grain(pc)
+        msp.add_line((gx+dx-gdx, -(gy+dy-gdy)), (gx+dx+gdx, -(gy+dy+gdy)), dxfattribs={"layer": "14"})
         for j, t in enumerate((f"Piece Name: {garment}_{i}", f"Size: {size}", "Quantity: 1", "Annotation: cut 1 (check grain)")):
             msp.add_text(t, dxfattribs={"layer": "8", "height": 1.0, "insert": (cx - 6, cy - 2 - j*1.4)})
     doc.saveas(dst)
 
-def build(garment, opts, body_name, sizes, seam_cm, outdir):
+def build(garment, opts, body_name, sizes, seam_cm, outdir, paper="A4", fabric="Woven"):
     """sizes: dict name -> dict(height,bust,waist,hips). Returns (preview_png, zip_path, info)."""
     os.makedirs(outdir, exist_ok=True)
     zpath = os.path.join(outdir, "pattern_files.zip"); zf = zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED)
@@ -185,12 +249,13 @@ def build(garment, opts, body_name, sizes, seam_cm, outdir):
         pcs = pieces_from_svg(svg, seam_cm)
         slug = re.sub(r"[^A-Za-z0-9]+", "_", garment).strip("_") + "_" + name
         sv = os.path.join(outdir, slug + ".svg")
-        placed, W, H = best_layout(pcs, seam_cm, name, sv)
-        pdf = os.path.join(outdir, slug + "_A4.pdf"); n = tile_pdf(sv, pdf)
+        placed, W, H = best_layout(pcs, seam_cm, name, sv, paper)
+        pdf = os.path.join(outdir, slug + "_" + paper.replace(" ", "") + ".pdf"); n = tile_pdf(sv, pdf, paper=paper)
         dxf = os.path.join(outdir, slug + ".dxf"); write_dxf(placed, dxf)
         aama = os.path.join(outdir, slug + "_AAMA.dxf"); write_aama(placed, aama, slug, name)
         for f in (sv, pdf, dxf, aama): zf.write(f, os.path.basename(f))
-        info.append(f"{name}: {n} A4 pages, {len(pcs)} pieces")
+        info.append(f"{name}: {n} {paper} pages, {len(pcs)} pieces")
+        gp = os.path.join(outdir, slug + "_guide.txt"); open(gp, "w").write(guide_text(garment, name, pcs, seam_cm, fabric, meas)); zf.write(gp, os.path.basename(gp))
         if first is None:
             first = os.path.join(outdir, "preview.png")
             cairosvg.svg2png(url=sv, write_to=first, output_width=700, background_color="white")
