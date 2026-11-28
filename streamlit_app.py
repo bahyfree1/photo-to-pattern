@@ -1,0 +1,89 @@
+import os, json, base64, tempfile, urllib.request
+import streamlit as st
+import engine
+
+st.set_page_config(page_title="Photo to Pattern", page_icon="🧵", layout="wide")
+GARMENTS = list(engine.PRESETS)
+NECKS = ["CircleNeckHalf", "VNeckHalf", "SquareNeckHalf", "CurvyNeckHalf", "TrapezoidNeckHalf"]
+
+def read_photo(data: bytes):
+    key = os.environ.get("GEMINI_API_KEY") or (st.secrets.get("GEMINI_API_KEY") if hasattr(st, "secrets") else None)
+    if not key: return None, "Auto-reading is off on this server (no key set). Choose the options by hand: it takes a minute."
+    prompt = ('Look at the main garment in the photo. Return ONLY JSON: {"garment": one of ' + json.dumps(GARMENTS) +
+      ', "shirt_length": 0.8-3.0 (1.9 = hip length), "fit": one of ["Fitted","Regular","Relaxed","Oversized"], "sleeve": 0-1.2 (0 sleeveless, 0.3 short, 1.0 wrist), "neck": one of ' + json.dumps(NECKS) +
+      ', "neck_depth": 0.3-2, "trouser_width": 0.9-1.3, "skirt_length": 0.1-0.8}')
+    body = {"contents": [{"parts": [{"text": prompt}, {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(data).decode()}}]}], "generationConfig": {"response_mime_type": "application/json"}}
+    try:
+        req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={key}", json.dumps(body).encode(), {"Content-Type": "application/json"})
+        return json.loads(json.load(urllib.request.urlopen(req, timeout=60))["candidates"][0]["content"]["parts"][0]["text"]), "Photo read. Check the options below against the photo."
+    except Exception as e:
+        return None, f"Auto-reading failed ({type(e).__name__}). Choose the options by hand."
+
+st.title("Photo to Pattern (prototype)")
+st.markdown("**1.** Add a photo (reference, optional). **2.** Check or change what will be drawn. **3.** Pick a size or enter your measurements (height, bust, waist, hips are enough). **4.** Make the pattern and print it at 100%. "
+            "**Draft quality: always sew a test garment first.** Engine: GarmentCode (MIT, ETH Zurich).")
+
+if "read" not in st.session_state: st.session_state.read = {}
+left, right = st.columns(2)
+with left:
+    st.subheader("1. Photo")
+    up = st.file_uploader("Photo of the garment", type=["jpg", "jpeg", "png"])
+    if up:
+        st.image(up, width=280)
+        if st.button("Read photo automatically (if available)"):
+            d, msg = read_photo(up.getvalue()); st.session_state.read = d or {}; st.info(msg)
+    r = st.session_state.read
+    st.subheader("2. What will be drawn")
+    g_default = r.get("garment") if r.get("garment") in GARMENTS else "Blouse (fitted)"
+    garment = st.selectbox("Garment type", GARMENTS, index=GARMENTS.index(g_default))
+    body = st.radio("Body model", ["female", "male"], horizontal=True)
+    fit_c = st.radio("Fit (ease)", list(engine.FITS), index=list(engine.FITS).index(r.get("fit", "Regular")) if r.get("fit") in engine.FITS else 1, horizontal=True)
+    fabric = st.radio("Fabric", ["Woven", "Knit (stretch)"], horizontal=True)
+    fit = max(1.0, round(engine.FITS[fit_c] - (0.05 if fabric.startswith("Knit") else 0), 3))
+    opts = {}
+    if garment in engine.UPPER:
+        length = st.slider("Top length (1.2 waist, 1.9 hip, 2.5 tunic)", 0.8, 3.0, float(r.get("shirt_length", 1.9)), 0.05)
+        sleeve = st.slider("Sleeve length (0 sleeveless, 0.3 short, 1.0 long)", 0.0, 1.2, float(r.get("sleeve", 0.3)), 0.05)
+        neck = st.selectbox("Neckline", NECKS, index=NECKS.index(r["neck"]) if r.get("neck") in NECKS else 1)
+        depth = st.slider("Neckline depth", 0.3, 2.0, float(r.get("neck_depth", 0.9)), 0.05)
+        opts = {"shirt.length": length, "shirt.width": fit, "collar.f_collar": neck, "collar.fc_depth": depth}
+        opts.update({"sleeve.sleeveless": True} if sleeve <= 0.05 else {"sleeve.sleeveless": False, "sleeve.length": sleeve})
+        st.markdown(f"*Will draw:* {garment}, {fit_c.lower()}, {fabric.lower()}, {neck.replace('NeckHalf','')} neckline.")
+    elif garment in ("Trousers", "Shorts"):
+        pw = st.slider("Trouser width", 0.9, 1.3, float(r.get("trouser_width", 1.0)), 0.05)
+        pl = st.slider("Length (1.0 = standard)", 0.3, 1.1, 1.0, 0.05)
+        opts = {"pants.width": pw, "pants.length": pl * (0.45 if garment == "Shorts" else 1.0)}
+    else:
+        sl = st.slider("Skirt length", 0.1, 0.8, float(r.get("skirt_length", 0.35)), 0.05)
+        opts = {"skirt.length": sl} if garment == "Skirt (flared)" else ({"pencil-skirt.length": sl} if garment == "Skirt (straight)" else {})
+with right:
+    st.subheader("3. Sizes and measurements")
+    chart = engine.SIZES[body]
+    picked = st.multiselect("Sizes to generate (women EU 32-54, men XS-3XL; kids not supported)", list(chart), default=[engine.DEFAULT_PICK[body]])
+    st.caption("Edit the numbers if you want your own measurements (cm).")
+    rows = [{"size": k, "height": v[0], "bust/chest": v[1], "waist": v[2], "hips": v[3]} for k, v in chart.items() if k in picked]
+    edited = st.data_editor(rows, num_rows="fixed", key=f"sz_{body}_{'_'.join(picked)}")
+    custom = st.checkbox("Add my own size row")
+    extra = []
+    if custom:
+        c = st.columns(4)
+        extra = [("Mine", st.number_input("height", 100, 230, 168), st.number_input("bust/chest", 60, 180, 90), st.number_input("waist", 50, 170, 72), st.number_input("hips", 60, 180, 96))]
+    seam = st.slider("Seam allowance (cm, 0 = none)", 0.0, 3.0, 1.0 if fabric.startswith("Knit") else 1.5, 0.5)
+    paper = st.radio("Paper size", list(engine.PAPERS), horizontal=True)
+    go = st.button("Make pattern", type="primary")
+    if go:
+        sizes = {r_["size"]: dict(height=r_["height"], bust=r_["bust/chest"], waist=r_["waist"], hips=r_["hips"]) for r_ in edited}
+        for n, h, b, w, hp in extra: sizes[n] = dict(height=h, bust=b, waist=w, hips=hp)
+        if not sizes: st.error("Pick at least one size."); st.stop()
+        with st.spinner("Drafting..."):
+            try:
+                prev, z, info = engine.build(garment, opts, body, sizes, seam, tempfile.mkdtemp(), paper, fabric)
+            except Exception as e:
+                st.error(f"Could not build this combination: {e}"); st.stop()
+        st.session_state.result = (prev, open(z, "rb").read(), info)
+    if "result" in st.session_state:
+        prev, zbytes, info = st.session_state.result
+        st.image(prev, caption="Preview of the first size (files are real scale)")
+        st.text(info)
+        st.download_button("Download zip (SVG, tiled PDF, DXF, AAMA-style DXF, guide)", zbytes, "pattern_files.zip", "application/zip")
+st.caption("Limits: simple garment families only (no pockets, collar stands, cuffs, pleats, linings). Jacket is an approximation. Sizes are typical values you can edit, not a standard. Grading = a fresh draft per size, not point-by-point rules. DXF opens in most CAD/pattern software; the AAMA-style DXF is untested with Gerber AccuMark.")
