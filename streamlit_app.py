@@ -4,7 +4,13 @@ import engine
 
 st.set_page_config(page_title="Photo to Pattern", page_icon="🧵", layout="wide")
 GARMENTS = list(engine.PRESETS)
-NECKS = ["CircleNeckHalf", "VNeckHalf", "SquareNeckHalf", "CurvyNeckHalf", "TrapezoidNeckHalf"]
+NECKS = ["CircleNeckHalf", "VNeckHalf", "SquareNeckHalf", "CurvyNeckHalf", "TrapezoidNeckHalf", "CircleArcNeckHalf", "Bezier2NeckHalf"]
+NECK_STATUS = {"CircleNeckHalf": "Solid", "VNeckHalf": "Solid", "SquareNeckHalf": "Solid", "CurvyNeckHalf": "Solid",
+               "TrapezoidNeckHalf": "Approximate", "CircleArcNeckHalf": "Approximate", "Bezier2NeckHalf": "Approximate"}
+SKIRT_SHAPES = {"As chosen above": None, "Straight (pencil)": ("PencilSkirt", "pencil-skirt.length", "Solid"), "A-line": ("Skirt2", "skirt.length", "Solid"),
+                "Circle": ("SkirtCircle", "flare-skirt.length", "Solid"), "Gored (many panels)": ("SkirtManyPanels", "flare-skirt.length", "Solid"),
+                "Asymmetric circle": ("AsymmSkirtCircle", "flare-skirt.length", "Approximate"), "Tiered": ("SkirtLevels", "levels-skirt.length", "Approximate"),
+                "Godet": ("GodetSkirt", "skirt.length", "Approximate")}
 
 def read_photo(data: bytes):
     key = os.environ.get("GEMINI_API_KEY") or (st.secrets.get("GEMINI_API_KEY") if hasattr(st, "secrets") else None)
@@ -66,6 +72,51 @@ with left:
     else:
         sl = st.slider("Skirt length", 0.1, 0.8, float(r.get("skirt_length", 0.35)), 0.05)
         opts = {"skirt.length": sl} if garment == "Skirt (flared)" else ({"pencil-skirt.length": sl} if garment == "Skirt (straight)" else {})
+
+    # ---- style variants (all from GarmentCode options; each tagged Solid / Approximate; none sewn-tested) ----
+    vstat = []
+    with st.expander("Style variants (optional)"):
+        st.caption("Solid = draws a clean, normal shape. Approximate = draws, but check it carefully on a test garment.")
+        pre = engine.PRESETS[garment]
+        if garment in engine.UPPER:
+            bn = st.selectbox("Back neckline", ["Same as front"] + NECKS, format_func=lambda x: x.replace("NeckHalf", ""))
+            opts["collar.b_collar"] = neck if bn == "Same as front" else bn
+            vstat.append(("Front neckline " + neck.replace("NeckHalf", ""), NECK_STATUS[neck]))
+            if bn != "Same as front": vstat.append(("Back neckline " + bn.replace("NeckHalf", ""), NECK_STATUS[bn]))
+            if sleeve > 0.05:
+                ah = st.selectbox("Armhole / sleeve cap", ["ArmholeCurve", "ArmholeAngle", "ArmholeSquare"], format_func=lambda x: {"ArmholeCurve": "Curved (default)", "ArmholeAngle": "Angled", "ArmholeSquare": "Square"}[x])
+                ew = st.slider("Sleeve opening (0.2 narrow, 1.0 normal, 2.0 wide / bell)", 0.2, 2.0, 1.0, 0.1)
+                opts.update({"sleeve.armhole_shape": ah, "sleeve.end_width": ew})
+                if ah != "ArmholeCurve" or ew != 1.0: vstat.append(("Sleeve cap / opening", "Approximate"))
+            cut = st.radio("Body cut", ["As the garment type", "Fitted (darts)", "Loose (straight)"], horizontal=True)
+            if cut.startswith("Fitted"): opts["meta.upper"] = "FittedShirt"
+            if cut.startswith("Loose"): opts["meta.upper"] = "Shirt"
+            if cut != "As the garment type": vstat.append((cut, "Solid"))
+            if (opts.get("meta.upper") or pre.get("meta.upper")) == "FittedShirt":
+                if st.checkbox("Strapless bodice"):
+                    opts.update({"shirt.strapless": True, "sleeve.sleeveless": True}); vstat.append(("Strapless", "Approximate"))
+        skirt_like = ("Skirt" in garment) or (garment in engine.UPPER and pre.get("meta.bottom") in ("Skirt2", "PencilSkirt", "SkirtCircle"))
+        if skirt_like:
+            shape = st.selectbox("Skirt shape", list(SKIRT_SHAPES))
+            if SKIRT_SHAPES[shape]:
+                b, lkey, stt = SKIRT_SHAPES[shape]
+                opts["meta.bottom"] = b
+                opts[lkey] = st.slider("Skirt length for this shape (0.35 mini, 0.55 knee, 0.95 maxi)", 0.2, 0.95, 0.55, 0.05)
+                if b == "SkirtLevels": opts["levels-skirt.num_levels"] = st.slider("Number of tiers", 2, 5, 3)
+                if b == "GodetSkirt": opts["godet-skirt.num_inserts"] = st.select_slider("Number of godets", [4, 6, 8, 10, 12], 6)
+                vstat.append(("Skirt shape: " + shape, stt))
+            if shape in ("As chosen above", "Straight (pencil)") and (garment == "Skirt (straight)" or shape.startswith("Straight")):
+                fs = st.slider("Front slit (0 none, 0.4 about knee)", 0.0, 0.8, 0.0, 0.1); bs = st.slider("Back slit", 0.0, 0.8, 0.0, 0.1)
+                if fs or bs:
+                    opts.update({"pencil-skirt.front_slit": fs, "pencil-skirt.back_slit": bs}); vstat.append(("Slit", "Approximate"))
+        if (garment not in engine.UPPER) or pre.get("meta.bottom") in ("Pants",):
+            if pre.get("meta.wb", "x") is not None and garment not in engine.UPPER:
+                wb = st.selectbox("Waistband", ["StraightWB", "FittedWB", None], format_func=lambda x: {"StraightWB": "Straight", "FittedWB": "Fitted (shaped)", None: "None (raw waist edge)"}[x])
+                opts["meta.wb"] = wb
+        if garment in ("Trousers", "Shorts") or pre.get("meta.bottom") == "Pants":
+            fl = st.slider("Leg flare (0.5 tapered, 1.0 straight, 1.2 flared)", 0.5, 1.2, 1.0, 0.05); opts["pants.flare"] = fl
+            if fl != 1.0: vstat.append(("Leg flare", "Solid"))
+    if vstat: st.caption("Variants chosen: " + "; ".join(f"{a} [{b}]" for a, b in vstat))
 with right:
     st.subheader("3. Sizes and measurements")
     chart = engine.SIZES[body]
