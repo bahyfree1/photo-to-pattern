@@ -95,7 +95,7 @@ with left:
             length = st.slider("Top length (1.2 waist, 1.9 hip, 2.5 tunic, 3.5 maxi)", 0.8, 3.5, float(engine.PRESETS[garment].get("shirt.length", r.get("shirt_length", 1.9))), 0.05)
         sleeve = st.slider("Sleeve length (0 sleeveless, 0.3 short, 1.0 long)", 0.0, 1.2, float(r.get("sleeve", 0.0 if engine.PRESETS[garment].get("sleeve.sleeveless") else engine.PRESETS[garment].get("sleeve.length", 0.3))), 0.05)
         neck = st.selectbox("Neckline", NECKS, index=NECKS.index(r["neck"]) if r.get("neck") in NECKS else 1)
-        depth = st.slider("Neckline depth", 0.3, 2.0, float(r.get("neck_depth", 0.9)), 0.05)
+        depth = st.slider("Neckline depth (deeper than 1.0 breaks the draft)", 0.3, 1.0, min(1.0, max(0.3, float(r.get("neck_depth", 0.9)))), 0.05)
         opts = {"shirt.length": length, "shirt.width": fit, "collar.f_collar": neck, "collar.fc_depth": depth}
         opts.update({"sleeve.sleeveless": True} if sleeve <= 0.05 else {"sleeve.sleeveless": False, "sleeve.length": sleeve})
         if combo in ("Skirt2", "PencilSkirt"):
@@ -193,7 +193,7 @@ with right:
             try:
                 prev, z, info = engine.build(garment, opts, body, sizes, seam, tempfile.mkdtemp(), paper, fabric)
             except Exception as e:
-                st.error(f"Could not build this combination: {e}"); st.stop()
+                st.error("Could not build this exact combination (the draft engine failed). Try a shallower neckline, a different cut or length, then Make pattern again. Details: " + str(e)[:120]); st.stop()
         st.session_state.result = (prev, open(z, "rb").read(), info)
         st.session_state.ctx = {"garment": garment, "body": body, "fit": fit_c, "fabric": fabric, "seam_cm": seam, "paper": paper, "sizes": list(sizes), "options": {k: str(v) for k, v in opts.items()}}
     if "result" in st.session_state:
