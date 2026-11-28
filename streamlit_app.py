@@ -25,7 +25,8 @@ def read_photo(data: bytes):
     except Exception as e:
         return None, f"Auto-reading failed ({type(e).__name__}). Choose the options by hand."
 
-st.title("Photo to Pattern (prototype)")
+st.title("Photo to Pattern (beta)")
+st.info("Beta: a free tool that drafts a printable sewing pattern (SVG, PDF, DXF) from the garment type and options you pick (a photo is only a reference). Always sew a test garment first. Tell us what is wrong using the feedback form at the bottom.")
 st.markdown("**1.** Add a photo (reference, optional). **2.** Check or change what will be drawn. **3.** Pick a size or enter your measurements (height, bust, waist, hips are enough). **4.** Make the pattern and print it at 100%. "
             "**Draft quality: always sew a test garment first.** Engine: GarmentCode (MIT, ETH Zurich).")
 
@@ -88,7 +89,7 @@ with left:
                 ew = st.slider("Sleeve opening (0.2 narrow, 1.0 normal, 2.0 wide / bell)", 0.2, 2.0, 1.0, 0.1)
                 opts.update({"sleeve.armhole_shape": ah, "sleeve.end_width": ew})
                 if ah != "ArmholeCurve" or ew != 1.0: vstat.append(("Sleeve cap / opening", "Approximate"))
-            cut = st.radio("Body cut", ["As the garment type", "Fitted (darts)", "Loose (straight)"], horizontal=True)
+            cut = st.radio("Body cut", ["As the garment type", "Fitted (darts, waist-length bodice only)", "Loose (straight)"], horizontal=True)
             if cut.startswith("Fitted"): opts["meta.upper"] = "FittedShirt"
             if cut.startswith("Loose"): opts["meta.upper"] = "Shirt"
             if cut != "As the garment type": vstat.append((cut, "Solid"))
@@ -122,7 +123,7 @@ with left:
     LKEY = {"PencilSkirt": "pencil-skirt.length", "Skirt2": "skirt.length", "SkirtCircle": "flare-skirt.length", "AsymmSkirtCircle": "flare-skirt.length",
             "SkirtManyPanels": "flare-skirt.length", "SkirtLevels": "levels-skirt.length", "GodetSkirt": "skirt.length"}
     pre_ = engine.PRESETS[garment]; bot = opts.get("meta.bottom", pre_.get("meta.bottom")); cmspec = None
-    if garment in engine.UPPER and not pre_.get("meta.bottom"): cmspec = ("Top length in cm (shoulder to hem)", "shirt.length", 0.8, 3.5, 65)
+    if garment in engine.UPPER and not pre_.get("meta.bottom") and (opts.get("meta.upper") or pre_.get("meta.upper")) != "FittedShirt": cmspec = ("Top length in cm (shoulder to hem)", "shirt.length", 0.8, 3.5, 65)
     elif bot in LKEY: cmspec = ("Skirt length in cm (waist to hem)", LKEY[bot], 0.2, 0.95, 60)
     elif garment == "Trousers": cmspec = ("Trouser outer length in cm (waist to hem, about 105 max)", "pants.length", 0.2, 1.1, 100)
     elif garment == "Shorts": cmspec = ("Shorts outer length in cm (waist to hem)", "pants.length", 0.2, 0.6, 45)
