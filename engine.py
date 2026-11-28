@@ -30,7 +30,27 @@ PRESETS = {
   "Skirt (circle)": {"meta.upper": None, "meta.bottom": "SkirtCircle", "meta.wb": "StraightWB"},
   "Skirt (flared)": {"meta.upper": None, "meta.bottom": "Skirt2", "meta.wb": "StraightWB", "skirt.length": 0.35, "skirt.flare": 1.2},
 }
-UPPER = ("T-shirt", "Shirt (loose)", "Blouse (fitted)", "Jacket (approx.)")
+PRESETS.update({
+ "Dress (fitted, knee)":  {"meta.upper":"FittedShirt","meta.bottom":"PencilSkirt","meta.wb":None,"sleeve.sleeveless":True,"shirt.length":1.2,"pencil-skirt.length":0.5},
+ "Dress (A-line)":        {"meta.upper":"FittedShirt","meta.bottom":"Skirt2","meta.wb":None,"sleeve.sleeveless":True,"shirt.length":1.2,"skirt.length":0.55,"skirt.flare":12},
+ "Dress (maxi)":          {"meta.upper":"FittedShirt","meta.bottom":"Skirt2","meta.wb":None,"sleeve.sleeveless":False,"sleeve.length":0.3,"shirt.length":1.2,"skirt.length":0.95,"skirt.flare":12},
+ "Dress (shift, loose)":  {"meta.upper":"Shirt","meta.bottom":None,"meta.wb":None,"sleeve.sleeveless":False,"sleeve.length":0.3,"shirt.length":2.9,"shirt.width":1.15},
+ "Dress (circle skirt)":  {"meta.upper":"FittedShirt","meta.bottom":"SkirtCircle","meta.wb":None,"sleeve.sleeveless":True,"shirt.length":1.2},
+ "Dress (strapless)":     {"meta.upper":"FittedShirt","meta.bottom":"Skirt2","meta.wb":None,"shirt.strapless":True,"sleeve.sleeveless":True,"shirt.length":1.2,"skirt.length":0.6,"skirt.flare":12},
+ "Jumpsuit":              {"meta.upper":"FittedShirt","meta.bottom":"Pants","meta.wb":None,"sleeve.sleeveless":True,"shirt.length":1.2,"pants.length":1.0},
+ "Kaftan - abaya (loose, long)": {"meta.upper":"Shirt","meta.bottom":None,"meta.wb":None,"sleeve.sleeveless":False,"sleeve.length":1.0,"shirt.length":3.5,"shirt.width":1.3,"shirt.flare":1.5},
+ "Coat (approx.)":        {"meta.upper":"Shirt","meta.bottom":None,"meta.wb":None,"sleeve.sleeveless":False,"sleeve.length":1.0,"shirt.length":2.7,"shirt.width":1.3},
+})
+UPPER = tuple(k for k, v in PRESETS.items() if v.get("meta.upper"))
+# Honest status of each garment (shown in the app): how far to trust the draft.
+STATUS = {"T-shirt": "Solid", "Shirt (loose)": "Solid", "Blouse (fitted)": "Solid", "Trousers": "Solid", "Shorts": "Solid",
+          "Skirt (straight)": "Solid", "Skirt (flared)": "Solid", "Skirt (circle)": "Solid",
+          "Dress (fitted, knee)": "Good, test in toile", "Dress (A-line)": "Good, test in toile", "Dress (maxi)": "Good, test in toile",
+          "Dress (circle skirt)": "Good, test in toile", "Dress (strapless)": "Approximate (needs boning/lining by you)",
+          "Dress (shift, loose)": "Approximate (a long loose top)", "Jumpsuit": "Approximate (check crotch/rise on a toile)",
+          "Kaftan - abaya (loose, long)": "Approximate (a long loose shape, no front opening/hood)", "Coat (approx.)": "Approximate (no lapels, lining or collar)",
+          "Jacket (approx.)": "Approximate"}
+
 # Typical size tables (cm), editable in the UI. Rough industry-style values, not a standard.
 def _eu_women():
     out = {}
@@ -209,7 +229,7 @@ STEPS = {
            "Attach the waistband and add the closure.", "Let a flared or circle skirt hang for 24 hours, then level and hem it. Press."],
 }
 def guide_text(garment, size, pcs, seam_cm, fabric, meas):
-    kind = "trousers" if garment in ("Trousers", "Shorts") else "skirt" if "Skirt" in garment else "top"
+    kind = "trousers" if garment in ("Trousers", "Shorts", "Jumpsuit") else "skirt" if "Skirt" in garment else "top"
     lines = [f"{garment} - size {size}  (height {meas.get('height')}, bust {meas.get('bust')}, waist {meas.get('waist')}, hips {meas.get('hips')} cm)",
              f"Fabric type: {fabric}.  Seam allowance: {seam_cm} cm" + (" (dashed red line in the files)" if seam_cm else " (NOT included: add it when cutting)"), "",
              "DRAFT PATTERN: sew a test garment (toile) in cheap fabric first.", "", "PIECES (cut 1 of each as drawn; left and right pieces are drawn separately)"]
