@@ -22,7 +22,7 @@ BODIES = {"neutral": "mean_all", "male": "mean_male", "female": "mean_female"}
 PRESETS = {
   "T-shirt":        {"meta.upper": "Shirt", "meta.bottom": None, "sleeve.sleeveless": False, "sleeve.length": 0.3, "shirt.length": 1.9},
   "Shirt (loose)":  {"meta.upper": "Shirt", "meta.bottom": None, "sleeve.sleeveless": False, "sleeve.length": 1.0, "shirt.length": 1.9},
-  "Blouse (fitted)":{"meta.upper": "FittedShirt", "meta.bottom": None, "sleeve.sleeveless": False, "sleeve.length": 0.9, "shirt.length": 2.0},
+  "Blouse (fitted)":{"meta.upper": "Shirt", "meta.bottom": None, "sleeve.sleeveless": False, "sleeve.length": 0.9, "shirt.length": 1.9},
   "Jacket (approx.)":{"meta.upper": "Shirt", "meta.bottom": None, "sleeve.sleeveless": False, "sleeve.length": 1.0, "shirt.width": 1.2, "shirt.length": 1.9},
   "Trousers":       {"meta.upper": None, "meta.bottom": "Pants", "meta.wb": "StraightWB", "pants.length": 1.0},
   "Shorts":         {"meta.upper": None, "meta.bottom": "Pants", "meta.wb": "StraightWB", "pants.length": 0.45},
