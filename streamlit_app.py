@@ -41,13 +41,23 @@ with left:
     fabric = st.radio("Fabric", ["Woven", "Knit (stretch)"], horizontal=True)
     fit = max(1.0, round(engine.FITS[fit_c] - (0.05 if fabric.startswith("Knit") else 0), 3))
     opts = {}
+    st.caption("Reliability: " + engine.STATUS.get(garment, "Approximate"))
     if garment in engine.UPPER:
-        length = st.slider("Top length (1.2 waist, 1.9 hip, 2.5 tunic)", 0.8, 3.0, float(r.get("shirt_length", 1.9)), 0.05)
+        combo = engine.PRESETS[garment].get("meta.bottom")
+        if combo:
+            length = engine.PRESETS[garment]["shirt.length"]
+        else:
+            length = st.slider("Top length (1.2 waist, 1.9 hip, 2.5 tunic, 3.5 maxi)", 0.8, 3.5, float(engine.PRESETS[garment].get("shirt.length", r.get("shirt_length", 1.9))), 0.05)
         sleeve = st.slider("Sleeve length (0 sleeveless, 0.3 short, 1.0 long)", 0.0, 1.2, float(r.get("sleeve", 0.3)), 0.05)
         neck = st.selectbox("Neckline", NECKS, index=NECKS.index(r["neck"]) if r.get("neck") in NECKS else 1)
         depth = st.slider("Neckline depth", 0.3, 2.0, float(r.get("neck_depth", 0.9)), 0.05)
         opts = {"shirt.length": length, "shirt.width": fit, "collar.f_collar": neck, "collar.fc_depth": depth}
         opts.update({"sleeve.sleeveless": True} if sleeve <= 0.05 else {"sleeve.sleeveless": False, "sleeve.length": sleeve})
+        if combo in ("Skirt2", "PencilSkirt"):
+            key = "skirt.length" if combo == "Skirt2" else "pencil-skirt.length"
+            opts[key] = st.slider("Skirt length (0.35 mini, 0.55 knee, 0.95 maxi)", 0.2, 0.95, float(engine.PRESETS[garment].get(key, 0.55)), 0.05)
+        if combo == "Pants":
+            opts["pants.width"] = st.slider("Trouser leg width", 0.9, 1.3, 1.0, 0.05)
         st.markdown(f"*Will draw:* {garment}, {fit_c.lower()}, {fabric.lower()}, {neck.replace('NeckHalf','')} neckline.")
     elif garment in ("Trousers", "Shorts"):
         pw = st.slider("Trouser width", 0.9, 1.3, float(r.get("trouser_width", 1.0)), 0.05)
@@ -86,4 +96,4 @@ with right:
         st.image(prev, caption="Preview of the first size (files are real scale)")
         st.text(info)
         st.download_button("Download zip (SVG, tiled PDF, DXF, AAMA-style DXF, guide)", zbytes, "pattern_files.zip", "application/zip")
-st.caption("Limits: simple garment families only (no pockets, collar stands, cuffs, pleats, linings). Jacket is an approximation. Sizes are typical values you can edit, not a standard. Grading = a fresh draft per size, not point-by-point rules. DXF opens in most CAD/pattern software; the AAMA-style DXF is untested with Gerber AccuMark.")
+st.caption("Limits: simple garment families only (no pockets, collar stands, cuffs, pleats, linings). Dresses, jumpsuit, kaftan and coat are drafted from GarmentCode parts: see the Reliability line per garment. No wrap dress, no kids sizes yet. Sizes are typical values you can edit, not a standard. Grading = a fresh draft per size, not point-by-point rules. DXF opens in most CAD/pattern software; the AAMA-style DXF is untested with Gerber AccuMark.")
