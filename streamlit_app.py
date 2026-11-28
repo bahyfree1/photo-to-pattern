@@ -51,14 +51,16 @@ def read_photo(data: bytes):
         return None, "Photo reading is not available on this server. Choose the options by hand: it takes a minute."
     try: jpg = _small_jpeg(data)
     except Exception: return None, "Could not open this image. Try a JPG or PNG, or choose the options by hand."
+    errs = []
     for fn in (_read_cloudflare, _read_gemini):
         try:
             r = fn(jpg)
             if isinstance(r, dict) and r.get("garment") in GARMENTS:
                 return r, "Photo read by an AI service. This is a rough guess: check every option below against the photo and change what is wrong."
-        except Exception:
+        except Exception as e:
+            errs.append(fn.__name__[6:] + ":" + type(e).__name__ + ":" + str(e)[:80])
             continue
-    return None, "The AI could not read this photo (or today's free limit is used up). Choose the options by hand."
+    return None, "The AI could not read this photo (or today's free limit is used up). Choose the options by hand. [" + "; ".join(errs) + "]"
 
 st.title("Photo to Pattern (beta)")
 st.info("Beta: a free tool that drafts a printable sewing pattern (SVG, PDF, DXF) from the garment type and options you pick (a photo can suggest the options, approximately). Always sew a test garment first. Tell us what is wrong using the feedback form at the bottom.")
@@ -72,7 +74,7 @@ with left:
     up = st.file_uploader("Photo of the garment", type=["jpg", "jpeg", "png"])
     if up:
         st.image(up, width=280)
-        st.caption("Photo mode: the photo is sent to Google Gemini to guess the garment type and style. The result is approximate: check every option below and change what is wrong. Do not upload photos of people or anything private.")
+        st.caption("Photo mode: the photo is sent to a free AI service (Cloudflare Workers AI, or Google Gemini as backup) to guess the garment type and style. The result is approximate: check every option below and change what is wrong. Do not upload photos of people or anything private.")
         if st.button("Read photo automatically"):
             d, msg = read_photo(up.getvalue()); st.session_state.read = d or {}; st.info(msg)
     r = st.session_state.read
