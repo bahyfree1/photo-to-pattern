@@ -1,0 +1,11 @@
+numpy<2
+pyyaml
+scipy
+svgwrite
+svgpathtools
+psutil
+matplotlib
+cairosvg
+shapely
+ezdxf
+pillow
