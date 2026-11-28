@@ -12,21 +12,56 @@ SKIRT_SHAPES = {"As chosen above": None, "Straight (pencil)": ("PencilSkirt", "p
                 "Asymmetric circle": ("AsymmSkirtCircle", "flare-skirt.length", "Approximate"), "Tiered": ("SkirtLevels", "levels-skirt.length", "Approximate"),
                 "Godet": ("GodetSkirt", "skirt.length", "Approximate")}
 
-def read_photo(data: bytes):
-    key = os.environ.get("GEMINI_API_KEY") or (st.secrets.get("GEMINI_API_KEY") if hasattr(st, "secrets") else None)
-    if not key: return None, "Auto-reading is off on this server (no key set). Choose the options by hand: it takes a minute."
-    prompt = ('Look at the main garment in the photo. Return ONLY JSON: {"garment": one of ' + json.dumps(GARMENTS) +
+def _prompt():
+    return ('Look at the main garment in the photo. Return ONLY JSON: {"garment": one of ' + json.dumps(GARMENTS) +
       ', "shirt_length": 0.8-3.0 (1.9 = hip length), "fit": one of ["Fitted","Regular","Relaxed","Oversized"], "sleeve": 0-1.2 (0 sleeveless, 0.3 short, 1.0 wrist), "neck": one of ' + json.dumps(NECKS) +
       ', "neck_depth": 0.3-2, "trouser_width": 0.9-1.3, "skirt_length": 0.1-0.8}')
-    body = {"contents": [{"parts": [{"text": prompt}, {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(data).decode()}}]}], "generationConfig": {"response_mime_type": "application/json"}}
-    try:
-        req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={key}", json.dumps(body).encode(), {"Content-Type": "application/json"})
-        return json.loads(json.load(urllib.request.urlopen(req, timeout=60))["candidates"][0]["content"]["parts"][0]["text"]), "Photo read. Check the options below against the photo."
-    except Exception as e:
-        return None, f"Auto-reading failed ({type(e).__name__}). Choose the options by hand."
+
+def _secret(name):
+    try: return os.environ.get(name) or st.secrets.get(name)
+    except Exception: return os.environ.get(name)
+
+def _small_jpeg(data):
+    import io
+    from PIL import Image
+    im = Image.open(io.BytesIO(data)).convert("RGB"); im.thumbnail((640, 640)); b = io.BytesIO(); im.save(b, "JPEG", quality=80); return b.getvalue()
+
+def _json_from(text):
+    import re
+    m = re.search(r"\{.*\}", text, re.S)
+    return json.loads(m.group(0)) if m else None
+
+def _read_cloudflare(jpg):
+    acct, tok = _secret("CF_ACCOUNT_ID"), _secret("CF_API_TOKEN")
+    if not (acct and tok): return None
+    d = "data:image/jpeg;base64," + base64.b64encode(jpg).decode()
+    body = {"messages": [{"role": "user", "content": [{"type": "text", "text": _prompt()}, {"type": "image_url", "image_url": {"url": d}}]}], "max_tokens": 250}
+    req = urllib.request.Request(f"https://api.cloudflare.com/client/v4/accounts/{acct}/ai/run/@cf/meta/llama-3.2-11b-vision-instruct", json.dumps(body).encode(), {"Authorization": "Bearer " + tok, "Content-Type": "application/json"})
+    return _json_from(json.load(urllib.request.urlopen(req, timeout=60))["result"]["response"])
+
+def _read_gemini(jpg):
+    key = _secret("GEMINI_API_KEY")
+    if not key: return None
+    body = {"contents": [{"parts": [{"text": _prompt()}, {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpg).decode()}}]}], "generationConfig": {"response_mime_type": "application/json"}}
+    req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={key}", json.dumps(body).encode(), {"Content-Type": "application/json"})
+    return json.loads(json.load(urllib.request.urlopen(req, timeout=60))["candidates"][0]["content"]["parts"][0]["text"])
+
+def read_photo(data: bytes):
+    if not (_secret("CF_API_TOKEN") or _secret("GEMINI_API_KEY")):
+        return None, "Photo reading is not available on this server. Choose the options by hand: it takes a minute."
+    try: jpg = _small_jpeg(data)
+    except Exception: return None, "Could not open this image. Try a JPG or PNG, or choose the options by hand."
+    for fn in (_read_cloudflare, _read_gemini):
+        try:
+            r = fn(jpg)
+            if isinstance(r, dict) and r.get("garment") in GARMENTS:
+                return r, "Photo read by an AI service. This is a rough guess: check every option below against the photo and change what is wrong."
+        except Exception:
+            continue
+    return None, "The AI could not read this photo (or today's free limit is used up). Choose the options by hand."
 
 st.title("Photo to Pattern (beta)")
-st.info("Beta: a free tool that drafts a printable sewing pattern (SVG, PDF, DXF) from the garment type and options you pick (a photo is only a reference). Always sew a test garment first. Tell us what is wrong using the feedback form at the bottom.")
+st.info("Beta: a free tool that drafts a printable sewing pattern (SVG, PDF, DXF) from the garment type and options you pick (a photo can suggest the options, approximately). Always sew a test garment first. Tell us what is wrong using the feedback form at the bottom.")
 st.markdown("**1.** Add a photo (reference, optional). **2.** Check or change what will be drawn. **3.** Pick a size or enter your measurements (height, bust, waist, hips are enough). **4.** Make the pattern and print it at 100%. "
             "**Draft quality: always sew a test garment first.** Engine: GarmentCode (MIT, ETH Zurich).")
 
@@ -37,7 +72,8 @@ with left:
     up = st.file_uploader("Photo of the garment", type=["jpg", "jpeg", "png"])
     if up:
         st.image(up, width=280)
-        if st.button("Read photo automatically (if available)"):
+        st.caption("Photo mode: the photo is sent to Google Gemini to guess the garment type and style. The result is approximate: check every option below and change what is wrong. Do not upload photos of people or anything private.")
+        if st.button("Read photo automatically"):
             d, msg = read_photo(up.getvalue()); st.session_state.read = d or {}; st.info(msg)
     r = st.session_state.read
     st.subheader("2. What will be drawn")
