@@ -51,6 +51,56 @@ STATUS = {"T-shirt": "Solid", "Shirt (loose)": "Solid", "Blouse (fitted)": "Soli
           "Kaftan - abaya (loose, long)": "Approximate (a long loose shape, no front opening/hood)", "Coat (approx.)": "Approximate (no lapels, lining or collar)",
           "Jacket (approx.)": "Approximate"}
 
+
+CAPE = "Cape (circle, optional hood)"
+PRESETS[CAPE] = {"meta.upper": None, "meta.bottom": None, "meta.wb": None, "cape": True}
+STATUS[CAPE] = "Solid for the circle (plain geometry); the hood is approximate"
+
+def _arc(r, a0, a1, n=48):
+    return [(r * math.sin(a0 + (a1 - a0) * i / n), r * math.cos(a0 + (a1 - a0) * i / n)) for i in range(n + 1)]
+
+def _mk_piece(coords, name, note, seam_cm, hem_cm, hem_pts=None, ang=0.0):
+    """Piece from a closed polygon (cm). Seam allowance by offset; hem allowance extra on hem_pts."""
+    from shapely.geometry import LineString
+    xs = [x for x, y in coords]; ys = [y for x, y in coords]
+    coords = [(x - min(xs), y - min(ys)) for x, y in coords]
+    if hem_pts is not None: hem_pts = [(x - min(xs), y - min(ys)) for x, y in hem_pts]
+    base = Polygon(coords).buffer(0)
+    sa = None
+    if seam_cm > 0 or hem_cm > 0:
+        g = base.buffer(seam_cm, join_style=2, mitre_limit=3) if seam_cm > 0 else base
+        if hem_cm > 0 and hem_pts:
+            g = _largest(g.union(LineString(hem_pts).buffer(hem_cm + seam_cm, cap_style=2, join_style=2))) or g
+        sa = list(g.exterior.coords)
+    return {"path": _poly_path(coords), "poly": list(base.exterior.coords), "sa": sa, "ang": ang, "name": name, "notches": [], "note": note}
+
+def cape_pieces(meas, cape, seam_cm, hem_cm, lining=False):
+    """Circle cape from plain geometry: inner radius = (neck + 2 cm ease) / (2*pi*fraction); two pieces joined at the centre back."""
+    f = float(cape.get("fraction", 1.0)); L = float(cape.get("length", 80))
+    neck = float(cape.get("neck") or meas.get("neck") or round(0.38 * meas["bust"]))
+    r = (neck + 2.0) / (2 * math.pi * f); R = r + L; th = math.pi * f
+    outer = _arc(R, 0, th); inner = _arc(r, th, 0)
+    pcs = [_mk_piece(outer + inner, "cape half 1 (centre back on the straight edge)", "cut 1, main fabric", seam_cm, hem_cm, hem_pts=outer, ang=0.0)]
+    pcs.append(dict(pcs[0], name="cape half 2", note="cut 1, main fabric"))
+    pcs[0]["note"] = "cut 1, main fabric"
+    if cape.get("hood"):
+        hw = 28.0; hh = 36.0; rr = 13.0
+        nw = max(14.0, (neck + 4.0) / 2)
+        pts = [(0, 0), (nw, 0), (hw, 0.3 * hh)]
+        pts += [(hw - rr + rr * math.cos(math.radians(a)), hh - rr + rr * math.sin(math.radians(a))) for a in range(0, 91, 6)]
+        pts += [(0, hh)]
+        pts = [(x, -y) for x, y in pts]   # neck edge at the bottom of the sheet
+        pcs.append(_mk_piece(pts, "hood side", "cut 2, main fabric (mirror one)", seam_cm, 0, ang=0.0))
+    if lining:
+        extra = []
+        for pc in pcs:
+            ls = None
+            if seam_cm > 0:
+                ls = list(Polygon(pc["poly"]).buffer(seam_cm, join_style=2, mitre_limit=3).exterior.coords)
+            extra.append(dict(pc, sa=ls, name="lining " + pc["name"], note="cut in lining fabric"))
+        pcs += extra
+    return pcs, f"circle cape: neck {neck:g} cm, inner radius {r:.1f} cm, outer radius {R:.0f} cm, {int(f*360)} degrees"
+
 # Typical size tables (cm), editable in the UI. Rough industry-style values, not a standard.
 def _eu_women():
     out = {}
@@ -63,7 +113,11 @@ SIZES = {
            "XL": (185, 118, 104, 114), "XXL": (187, 126, 112, 120), "3XL": (189, 134, 120, 126)},
 }
 DEFAULT_PICK = {"female": "EU 38", "male": "M"}
-FITS = {"Fitted": 1.0, "Regular": 1.06, "Relaxed": 1.16, "Oversized": 1.3}
+# Ease = extra cm added to the bust/chest circumference (our own typical values, editable in the UI).
+FITS = {"Fitted": 4, "Regular": 8, "Loose": 14, "Coat": 18}
+FIT_FROM_PHOTO = {"Relaxed": "Loose", "Oversized": "Coat"}
+FIT_DEFAULT = {"T-shirt": "Regular", "Shirt (loose)": "Loose", "Blouse (fitted)": "Regular", "Jacket (approx.)": "Loose",
+               "Dress (shift, loose)": "Loose", "Kaftan - abaya (loose, long)": "Coat", "Coat (approx.)": "Coat"}
 PAPERS = {"A4": (21.0, 29.7), "US Letter": (21.59, 27.94), "A3": (29.7, 42.0)}
 
 def _setkey(design, dotted, val):
@@ -83,6 +137,12 @@ def make_svg(garment, opts, body_name, meas, workdir):
         r = h / b["height"]
         for k in ("height","arm_length","waist_line","hips_line","bust_line","crotch_hip_diff","armscye_depth","head_l","vert_bust_line","waist_over_bust_line"):
             b[k] *= r
+    # optional extra measurements: scale the engine's value by (your cm / our typical cm for this height). Our own typical ratios.
+    h0 = meas.get("height") or b["height"]
+    for mk, ref, keys in (("sleeve", 0.355, ("arm_length",)), ("back_len", 0.255, ("waist_line", "waist_over_bust_line")), ("hip_depth", 0.115, ("hips_line",))):
+        if meas.get(mk):
+            ratio = min(1.3, max(0.75, meas[mk] / (ref * h0)))
+            for k in keys: b[k] *= ratio
     for k in ("bust","waist","hips"):
         if meas.get(k):
             r = meas[k] / b[k]; b[k] = meas[k]
@@ -344,6 +404,10 @@ def fabric_length(pieces, seam_cm):
     return out
 
 STEPS = {
+ "cape": ["Cut the two cape halves and the hood pieces (grain line along the centre back, straight edge).", "Sew the two halves together at the centre back.",
+          "Sew the hood pieces together along the curved back edge, then sew the hood neck edge to the cape neck edge, matching the centre backs (the hood is approximate: pin it on first).",
+          "Finish the front opening edges and the neck/hood edge with a narrow hem or facing; add a hook, ties or a toggle at the neck.",
+          "Hang the cape for 24 hours (a circle drops on the bias), level the hem, then hem it. Press."],
  "top": ["Cut all pieces from the fabric (grain line parallel to the selvedge). Add seam allowance if the pieces were printed without it.",
          "Mark darts and notches, sew the darts (if any) and press them toward the centre.", "Sew the shoulder seams, right sides together.",
          "Finish the neckline edge (bias binding, facing or a narrow hem).", "Sew the sleeves into the armholes (or set the sleeve in flat, then close the side seams).",
@@ -354,7 +418,7 @@ STEPS = {
            "Attach the waistband and add the closure.", "Let a flared or circle skirt hang for 24 hours, then level and hem it. Press."],
 }
 def guide_text(garment, size, pcs, seam_cm, fabric, meas, hem_cm=0.0, facing=False, lining=False):
-    kind = "trousers" if garment in ("Trousers", "Shorts", "Jumpsuit") else "skirt" if "Skirt" in garment else "top"
+    kind = "cape" if "Cape" in garment else "trousers" if garment in ("Trousers", "Shorts", "Jumpsuit") else "skirt" if "Skirt" in garment else "top"
     lines = [f"{garment} - size {size}  (height {meas.get('height')}, bust {meas.get('bust')}, waist {meas.get('waist')}, hips {meas.get('hips')} cm)",
              f"Fabric type: {fabric}.  Seam allowance: {seam_cm} cm" + (" (dashed red line in the files)" if seam_cm else " (NOT included: add it when cutting)"), "",
              "DRAFT PATTERN: sew a test garment (toile) in cheap fabric first.", "",
@@ -415,11 +479,17 @@ def build(garment, opts, body_name, sizes, seam_cm, outdir, paper="A4", fabric="
         wd = tempfile.mkdtemp(dir=outdir)
         o = dict(opts); note = ""
         spec = o.pop("__cm__", None)
+        ease = o.pop("__ease_cm__", None)
+        if ease is not None and meas.get("bust"):
+            o["shirt.width"] = round(1.0 + max(0.0, float(ease)) / float(meas["bust"]), 4)
         if spec:
             x, got = solve_length(garment, o, body_name, meas, spec["key"], spec["cm"], spec["lo"], spec["hi"])
             o[spec["key"]] = x; note = f" (length target {spec['cm']:.0f} cm, drafted {got:.0f} cm)"
-        svg = make_svg(garment, o, body_name, meas, wd)
-        pcs = pieces_from_svg(svg, seam_cm, hem_cm, facing, lining)
+        if PRESETS[garment].get("cape"):
+            pcs, cinfo = cape_pieces(meas, o.get("__cape__", {}), seam_cm, hem_cm, lining); note = " (" + cinfo + ")"
+        else:
+            svg = make_svg(garment, o, body_name, meas, wd)
+            pcs = pieces_from_svg(svg, seam_cm, hem_cm, facing, lining)
         slug = re.sub(r"[^A-Za-z0-9]+", "_", garment).strip("_") + "_" + name
         sv = os.path.join(outdir, slug + ".svg")
         placed, W, H = best_layout(pcs, seam_cm, name, sv, paper)
