@@ -228,7 +228,7 @@ def pieces_from_svg(svg, seam_cm=0.0, hem_cm=0.0, facing=False, lining=False, fa
         if lining:
             ls = None
             if seam_cm > 0: ls = list(base.buffer(seam_cm, join_style=2, mitre_limit=3).exterior.coords)
-            extra.append({"path": q, "poly": poly, "sa": ls, "ang": ang, "name": "LINING " + _nice(pname), "notches": notches, "note": "cut 1 in lining fabric"})
+            extra.append({"path": q, "poly": poly, "sa": ls, "ang": ang, "name": "lining " + _nice(pname), "notches": notches, "note": "cut 1 in lining fabric"})
     return out + extra
 
 def grain(pc):
@@ -240,6 +240,11 @@ def grain(pc):
     if min(w, h) < 8:   # thin strip (waistband, tie): grain along its long side
         d = 1 if w >= h else 1j
     L = min(0.4 * max(w, h), 25.0)
+    try:
+        from shapely.geometry import Point
+        pg = Polygon(pc["poly"]).buffer(0)
+        while L > 2.0 and not (pg.contains(Point(cx + d.real*L, cy + d.imag*L)) and pg.contains(Point(cx - d.real*L, cy - d.imag*L))): L *= 0.85
+    except Exception: pass
     return cx, cy, d.real * L, d.imag * L
 
 def pack(pieces, width, gap=2.5, seam=0.0):
@@ -270,8 +275,16 @@ def layout_svg(pieces, width, seam_cm, label, dst):
         for sgn in (1, -1):   # arrow heads
             tx, ty = gx + sgn*gdx, gy + sgn*gdy; ux, uy = -sgn*gdx, -sgn*gdy; n = math.hypot(ux, uy) or 1; ux, uy = ux/n, uy/n
             o.append(f'<polyline points="{tx+ (ux*1.2 - uy*0.5):.2f},{ty + (uy*1.2 + ux*0.5):.2f} {tx:.2f},{ty:.2f} {tx + (ux*1.2 + uy*0.5):.2f},{ty + (uy*1.2 - ux*0.5):.2f}" fill="none" stroke="#036" stroke-width="0.1"/>')
-        o.append(f'<text x="{px + w/2 + 1.5:.1f}" y="{py + h/2 - 1:.1f}" font-size="1.4" fill="#444">{label} #{i} {pc.get("name","")}  {pc.get("note","cut 1")}</text>')
-        o.append(f'<text x="{px + w/2 + 1.5:.1f}" y="{py + h/2 + 0.8:.1f}" font-size="1.1" fill="#036">grain line</text>')
+        import textwrap
+        note = pc.get("note", "cut 1").replace("cut 1 in ", "cut 1: ").replace("main fabric + interfacing", "main fabric + interf.")
+        fs = 1.0; nch = max(8, int((w - 1.0) / (fs * 0.6)))
+        lines = textwrap.wrap(f"#{i} {pc.get('name','')}", nch) + textwrap.wrap(note, nch) + ["grain line"]
+        ty = py + h / 2 + 2.0
+        bw = min(w - 0.6, max(len(l_) for l_ in lines) * fs * 0.6 + 0.6)
+        o.append(f'<rect x="{px + w/2 - bw/2:.1f}" y="{ty - 1.1:.1f}" width="{bw:.1f}" height="{len(lines)*1.25 + 0.3:.1f}" fill="white" fill-opacity="0.9"/>')
+        for k, ln in enumerate(lines):
+            col = "#036" if ln == "grain line" else "#444"
+            o.append(f'<text x="{px + w/2:.1f}" y="{ty + k*1.25:.1f}" font-size="{fs}" text-anchor="middle" fill="{col}">{ln}</text>')
     o.append("</svg>"); open(dst, "w").write("\n".join(o))
     return placed, W, H
 
