@@ -60,7 +60,7 @@ def run(garment, body, length, fit, sleeve, neck, neck_depth, pw, plen, skl, siz
 
 def fit_value(choice, fabric):
     v = engine.FITS[choice]
-    return max(1.0, round(v - (0.05 if str(fabric).startswith("Knit") else 0.0), 3))
+    return max(1.0, round(1.0 + (v - (4 if str(fabric).startswith("Knit") else 0)) / 92.0, 3))
 
 def understood(garment, body, length, fit_c, fabric, sleeve, neck, depth, pw, plen, skl):
     if garment in engine.UPPER:
