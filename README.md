@@ -3,7 +3,7 @@ Free web tool: choose a garment (or let a photo suggest it), set style and measu
 
 Pattern geometry: [GarmentCode](https://github.com/maria-korosteleva/GarmentCode) (MIT, ETH Zurich), shipped unchanged in `vendor_GarmentCode.b64.txt` (base64 of a tar.xz, unpacked at startup; its MIT license is inside).
 
-Limits: draft quality, simple garment families, no pockets/cuffs/pleats/lining, jacket is approximate, AAMA-style DXF untested with Gerber AccuMark. Make a test garment first.
+Limits: draft quality, simple garment families, no pockets/cuffs/pleats/vents, jacket is approximate, AAMA-style DXF untested with Gerber AccuMark. Make a test garment first.
 
 Web app (Streamlit): `pip install -r requirements.txt && streamlit run streamlit_app.py`
 Alternative Gradio UI: `pip install gradio pandas && python app.py`
@@ -11,6 +11,9 @@ Optional photo auto-reading: set env var `GEMINI_API_KEY` (free key from Google 
 
 ## Features
 18 garment types (tops, trousers, skirts, 6 dresses, jumpsuit, kaftan/abaya, coat), each labelled Solid or Approximate. Style variants (necklines, sleeves, skirt shapes, fit), set a length in cm per size, notches and piece names, women EU 32-54 and men XS-3XL size charts, tiled A4/Letter/A3 PDF. DXF output is checked with ezdxf (no audit errors, closed outlines, real cm scale); the AAMA-style DXF has not been tested in Gerber AccuMark. Not done: kids sizes, wrap dress, piece editing.
+
+## Added after tester feedback (Nov 29)
+Seam allowance default is now 1 cm (dashed red line = cutting line, black = sewing line). Separate hem allowance on the bottom edge (default 3 cm). Optional neck facing pieces and optional lining pieces (plain copies of the main pieces, shorten the lining 2 cm at the hem). Back neckline depth slider (default shallow); jacket and coat default to a shallower front neckline. Not drafted: hem details such as vents, bands or pockets from a photo, tailored lining.
 
 ## Feedback
 The app has a private feedback form. Submissions go to a private repository, not shown to other testers.
