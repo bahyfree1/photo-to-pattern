@@ -14,7 +14,7 @@ SKIRT_SHAPES = {"As chosen above": None, "Straight (pencil)": ("PencilSkirt", "p
 
 def _prompt():
     return ('Look at the main garment in the photo. Return ONLY JSON: {"garment": one of ' + json.dumps(GARMENTS) +
-      ', "shirt_length": 0.8-3.0 (1.9 = hip length), "fit": one of ["Fitted","Regular","Relaxed","Oversized"], "sleeve": 0-1.2 (0 sleeveless, 0.3 short, 1.0 wrist), "neck": one of ' + json.dumps(NECKS) +
+      ', "shirt_length": 0.8-3.0 (1.9 = hip length), "fit": one of ["Fitted","Regular","Loose","Coat"], "sleeve": 0-1.2 (0 sleeveless, 0.3 short, 1.0 wrist), "neck": one of ' + json.dumps(NECKS) +
       ', "neck_depth": 0.3-2, "trouser_width": 0.9-1.3, "skirt_length": 0.1-0.8}')
 
 def _secret(name):
@@ -82,9 +82,13 @@ with left:
     g_default = r.get("garment") if r.get("garment") in GARMENTS else "Blouse (fitted)"
     garment = st.selectbox("Garment type", GARMENTS, index=GARMENTS.index(g_default))
     body = st.radio("Body model", ["female", "male"], horizontal=True)
-    fit_c = st.radio("Fit (ease)", list(engine.FITS), index=list(engine.FITS).index(r.get("fit", "Regular")) if r.get("fit") in engine.FITS else 1, horizontal=True)
+    _pf = engine.FIT_FROM_PHOTO.get(r.get("fit"), r.get("fit"))
+    _fd = _pf if _pf in engine.FITS else engine.FIT_DEFAULT.get(garment, "Regular")
+    fit_c = st.radio("Fit (ease)", list(engine.FITS), index=list(engine.FITS).index(_fd), horizontal=True, key="fit_" + garment)
     fabric = st.radio("Fabric", ["Woven", "Knit (stretch)"], horizontal=True)
-    fit = max(1.0, round(engine.FITS[fit_c] - (0.05 if fabric.startswith("Knit") else 0), 3))
+    _ease0 = max(0, engine.FITS[fit_c] - (4 if fabric.startswith("Knit") else 0))
+    ease_cm = st.number_input("Ease at the bust/chest in cm (extra room added to the body measurement; you can change it)", 0.0, 40.0, float(_ease0), 1.0, key=f"ease_{garment}_{fit_c}_{fabric[:3]}")
+    st.caption("Ease = room to move. Typical for tops: Fitted 4, Regular 8, Loose 14, Coat 18 cm over the bust. Knit fabric needs about 4 cm less. This is our own rule of thumb, not a standard.")
     opts = {}
     st.caption("Reliability: " + engine.STATUS.get(garment, "Approximate"))
     if garment in engine.UPPER:
@@ -97,14 +101,20 @@ with left:
         neck = st.selectbox("Neckline", NECKS, index=NECKS.index(r["neck"]) if r.get("neck") in NECKS else 1)
         depth = st.slider("Neckline depth (deeper than 1.0 breaks the draft)", 0.3, 1.0, min(1.0, max(0.3, float(r.get("neck_depth", 0.5 if garment in ("Jacket (approx.)", "Coat (approx.)") else 0.9)))), 0.05)
         bdepth = st.slider("Back neckline depth (0 = normal high back neck, higher = deeper)", 0.0, 0.8, 0.1, 0.05)
-        opts = {"shirt.length": length, "shirt.width": fit, "collar.f_collar": neck, "collar.fc_depth": depth, "collar.bc_depth": bdepth}
+        opts = {"shirt.length": length, "__ease_cm__": ease_cm, "collar.f_collar": neck, "collar.fc_depth": depth, "collar.bc_depth": bdepth}
         opts.update({"sleeve.sleeveless": True} if sleeve <= 0.05 else {"sleeve.sleeveless": False, "sleeve.length": sleeve})
         if combo in ("Skirt2", "PencilSkirt"):
             key = "skirt.length" if combo == "Skirt2" else "pencil-skirt.length"
             opts[key] = st.slider("Skirt length (0.35 mini, 0.55 knee, 0.95 maxi)", 0.2, 0.95, float(engine.PRESETS[garment].get(key, 0.55)), 0.05)
         if combo == "Pants":
             opts["pants.width"] = st.slider("Trouser leg width", 0.9, 1.3, 1.0, 0.05)
-        st.markdown(f"*Will draw:* {garment}, {fit_c.lower()}, {fabric.lower()}, {neck.replace('NeckHalf','')} neckline.")
+        st.markdown(f"*Will draw:* {garment}, {fit_c.lower()} (+{ease_cm:g} cm ease), {fabric.lower()}, {neck.replace('NeckHalf','')} neckline.")
+    elif garment == engine.CAPE:
+        cf = st.radio("Cape fullness", ["Full circle (360 degrees)", "Three quarter (270)", "Half circle (180)"], horizontal=True)
+        clen = st.slider("Cape length in cm, from the neck down (60 short, 90 hip, 130 long)", 30, 160, 80, 5)
+        chood = st.checkbox("Add a hood (approximate shape)", value=False)
+        opts = {"__cape__": {"fraction": {"F": 1.0, "T": 0.75, "H": 0.5}[cf[0]], "length": clen, "hood": chood}}
+        st.caption("Plain geometry: the neck opening is sized from the neck circumference (enter it under More measurements, otherwise about 38% of the bust). Wider circles need wider fabric: a full-circle cape needs about 3 m of 150 cm fabric.")
     elif garment in ("Trousers", "Shorts"):
         pw = st.slider("Trouser width", 0.9, 1.3, float(r.get("trouser_width", 1.0)), 0.05)
         pl = st.slider("Length (1.0 = standard)", 0.3, 1.1, 1.0, 0.05)
@@ -150,7 +160,7 @@ with left:
                 if fs or bs:
                     opts.update({"pencil-skirt.front_slit": fs, "pencil-skirt.back_slit": bs}); vstat.append(("Slit", "Approximate"))
         if (garment not in engine.UPPER) or pre.get("meta.bottom") in ("Pants",):
-            if pre.get("meta.wb", "x") is not None and garment not in engine.UPPER:
+            if pre.get("meta.wb", "x") is not None and garment not in engine.UPPER and garment != engine.CAPE:
                 wb = st.selectbox("Waistband", ["StraightWB", "FittedWB", None], format_func=lambda x: {"StraightWB": "Straight", "FittedWB": "Fitted (shaped)", None: "None (raw waist edge)"}[x])
                 opts["meta.wb"] = wb
         if garment in ("Trousers", "Shorts") or pre.get("meta.bottom") == "Pants":
@@ -178,6 +188,12 @@ with right:
     st.caption("Edit the numbers if you want your own measurements (cm).")
     rows = [{"size": k, "height": v[0], "bust/chest": v[1], "waist": v[2], "hips": v[3]} for k, v in chart.items() if k in picked]
     edited = st.data_editor(rows, num_rows="fixed", key=f"sz_{body}_{'_'.join(picked)}")
+    with st.expander("More measurements (optional, cm)"):
+        st.caption("Leave 0 to use our estimate from the height. Enter what you measured on the body: the draft is stretched or shortened to match (limited to about 25 to 30 percent from average). These apply to every size row above.")
+        mx_sleeve = st.number_input("Sleeve length (shoulder tip to wrist)", 0, 90, 0)
+        mx_back = st.number_input("Back waist length (nape of the neck to the waist)", 0, 70, 0)
+        mx_hipd = st.number_input("Hip depth (waist to the fullest part of the hips)", 0, 40, 0)
+        mx_neck = st.number_input("Neck circumference (used by the cape)", 0, 60, 0)
     custom = st.checkbox("Add my own size row")
     extra = []
     if custom:
@@ -193,6 +209,8 @@ with right:
     if go:
         sizes = {r_["size"]: dict(height=r_["height"], bust=r_["bust/chest"], waist=r_["waist"], hips=r_["hips"]) for r_ in edited}
         for n, h, b, w, hp in extra: sizes[n] = dict(height=h, bust=b, waist=w, hips=hp)
+        _mx = {k: v for k, v in (("sleeve", mx_sleeve), ("back_len", mx_back), ("hip_depth", mx_hipd), ("neck", mx_neck)) if v}
+        for _n in sizes: sizes[_n].update(_mx)
         if not sizes: st.error("Pick at least one size."); st.stop()
         with st.spinner("Drafting..."):
             try:
@@ -200,7 +218,7 @@ with right:
             except Exception as e:
                 st.error("Could not build this exact combination (the draft engine failed). Try a shallower neckline, a different cut or length, then Make pattern again. Details: " + str(e)[:120]); st.stop()
         st.session_state.result = (prev, open(z, "rb").read(), info)
-        st.session_state.ctx = {"garment": garment, "body": body, "fit": fit_c, "fabric": fabric, "seam_cm": seam, "hem_cm": hemc, "facing": facing, "lining": lining, "paper": paper, "sizes": list(sizes), "options": {k: str(v) for k, v in opts.items()}}
+        st.session_state.ctx = {"garment": garment, "body": body, "fit": fit_c, "ease_cm": ease_cm, "fabric": fabric, "seam_cm": seam, "hem_cm": hemc, "facing": facing, "lining": lining, "paper": paper, "sizes": list(sizes), "options": {k: str(v) for k, v in opts.items()}}
     if "result" in st.session_state:
         prev, zbytes, info = st.session_state.result
         st.image(prev, caption="Preview of the first size (files are real scale)")
