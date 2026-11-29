@@ -152,27 +152,84 @@ def _notches(q, panel, spec, min_len=10.0):
         out.append((z.real, z.imag, nx, ny))
     return out
 
-def pieces_from_svg(svg, seam_cm=0.0):
+def _free_edges(panel, spec):
+    """Edge indexes of a panel that are not stitched to anything (hem, neckline, cuff)."""
+    used = set()
+    for a, b in spec["stitches"]:
+        for s_ in (a, b):
+            if s_["panel"] == panel: used.add(s_["edge"])
+    return [k for k in range(len(spec["panels"][panel]["edges"])) if k not in used]
+
+def _edge_pts(seg, n=24):
+    return [(seg.point(i / n).real, seg.point(i / n).imag) for i in range(n + 1)]
+
+def _largest(g):
+    if g.is_empty: return None
+    if g.geom_type == "MultiPolygon": g = max(g.geoms, key=lambda x: x.area)
+    return g if g.geom_type == "Polygon" else None
+
+def _poly_path(coords):
+    from svgpathtools import Line
+    pts = [complex(x, y) for x, y in coords]
+    return SPath(*[Line(pts[i], pts[(i + 1) % len(pts)]) for i in range(len(pts)) if pts[i] != pts[(i + 1) % len(pts)]])
+
+def pieces_from_svg(svg, seam_cm=0.0, hem_cm=0.0, facing=False, lining=False, facing_cm=6.0):
+    """Main pieces + optional hem allowance (extra on the bottom edge), neck facings and lining copies."""
     paths, _ = svg2paths(svg)
     out = []
     import glob, json
     specs = glob.glob(os.path.join(os.path.dirname(svg), "*_specification.json"))
     spec = json.load(open(specs[0]))["pattern"] if specs else None
     names = _match_panels(paths, spec) if spec else [None] * len(paths)
+    extra = []
     for p, pname in zip(paths, names):
         q, ang = _rot_min(p); x0, y0, x1, y1 = _bbox(q)
         q = q.translated(complex(-x0, -y0))
         poly = _poly(q)
-        sa = None
-        if seam_cm > 0:
-            g = Polygon(poly).buffer(0).buffer(seam_cm, join_style=2, mitre_limit=3)
+        base = Polygon(poly).buffer(0)
+        sa = None; hem_edge = None; neck_edges = []
+        if spec and pname:
+            try:
+                free = [k for k in _free_edges(pname, spec) if k < len(q)]
+                pan = spec["panels"][pname]; v = pan["vertices"]
+                def ymean(k):
+                    e = pan["edges"][k]["endpoints"]; return (v[e[0]][1] + v[e[1]][1]) / 2
+                if free:
+                    low = min(free, key=ymean)
+                    if q[low].length() > 8: hem_edge = low
+                    if "torso" in pname:
+                        neck_edges = [k for k in free if k != low]
+            except Exception: pass
+        if seam_cm > 0 or (hem_cm > 0 and hem_edge is not None):
+            g = base.buffer(seam_cm, join_style=2, mitre_limit=3) if seam_cm > 0 else base
+            if hem_cm > 0 and hem_edge is not None:
+                from shapely.geometry import LineString
+                strip = LineString(_edge_pts(q[hem_edge])).buffer(hem_cm + seam_cm, cap_style=2, join_style=2)
+                g = _largest(g.union(strip)) or g
             sa = list(g.exterior.coords)
         notches = []
         try:
             if spec and pname: notches = _notches(q, pname, spec)
         except Exception: notches = []
-        out.append({"path": q, "poly": poly, "sa": sa, "ang": ang, "name": _nice(pname), "notches": notches})
-    return out
+        pc = {"path": q, "poly": poly, "sa": sa, "ang": ang, "name": _nice(pname), "notches": notches}
+        out.append(pc)
+        if facing and neck_edges:
+            try:
+                from shapely.geometry import LineString
+                from shapely.ops import unary_union
+                band = unary_union([LineString(_edge_pts(q[k])).buffer(facing_cm, cap_style=2) for k in neck_edges])
+                fg = _largest(base.intersection(band))
+                if fg is not None and fg.area > 30:
+                    fg = fg.simplify(0.05)
+                    fsa = _largest(fg.buffer(seam_cm, join_style=2, mitre_limit=3)) if seam_cm > 0 else None
+                    extra.append({"path": _poly_path(list(fg.exterior.coords)[:-1]), "poly": list(fg.exterior.coords), "sa": list(fsa.exterior.coords) if fsa else None,
+                                  "ang": ang, "name": "neck facing " + _nice(pname), "notches": [], "note": "cut 1 in main fabric + interfacing"})
+            except Exception: pass
+        if lining:
+            ls = None
+            if seam_cm > 0: ls = list(base.buffer(seam_cm, join_style=2, mitre_limit=3).exterior.coords)
+            extra.append({"path": q, "poly": poly, "sa": ls, "ang": ang, "name": "LINING " + _nice(pname), "notches": notches, "note": "cut 1 in lining fabric"})
+    return out + extra
 
 def grain(pc):
     """Grainline = the original vertical direction of the piece, rotated with the piece. Returns (cx, cy, dx, dy) in piece coords."""
@@ -213,7 +270,7 @@ def layout_svg(pieces, width, seam_cm, label, dst):
         for sgn in (1, -1):   # arrow heads
             tx, ty = gx + sgn*gdx, gy + sgn*gdy; ux, uy = -sgn*gdx, -sgn*gdy; n = math.hypot(ux, uy) or 1; ux, uy = ux/n, uy/n
             o.append(f'<polyline points="{tx+ (ux*1.2 - uy*0.5):.2f},{ty + (uy*1.2 + ux*0.5):.2f} {tx:.2f},{ty:.2f} {tx + (ux*1.2 + uy*0.5):.2f},{ty + (uy*1.2 - ux*0.5):.2f}" fill="none" stroke="#036" stroke-width="0.1"/>')
-        o.append(f'<text x="{px + w/2 + 1.5:.1f}" y="{py + h/2 - 1:.1f}" font-size="1.4" fill="#444">{label} #{i} {pc.get("name","")}  cut 1</text>')
+        o.append(f'<text x="{px + w/2 + 1.5:.1f}" y="{py + h/2 - 1:.1f}" font-size="1.4" fill="#444">{label} #{i} {pc.get("name","")}  {pc.get("note","cut 1")}</text>')
         o.append(f'<text x="{px + w/2 + 1.5:.1f}" y="{py + h/2 + 0.8:.1f}" font-size="1.1" fill="#036">grain line</text>')
     o.append("</svg>"); open(dst, "w").write("\n".join(o))
     return placed, W, H
@@ -231,6 +288,7 @@ def best_layout(pieces, seam_cm, label, dst, paper="A4"):
 def tile_pdf(svg_path, pdf_path, dpi=100, margin_cm=1.0, paper="A4"):
     txt = open(svg_path).read()
     w = float(re.search(r'width="([\d.]+)cm"', txt).group(1)); h = float(re.search(r'height="([\d.]+)cm"', txt).group(1))
+    while dpi > 40 and (max(w, h) / 2.54 * dpi > 20000 or w * h / 6.45 * dpi * dpi > 120e6): dpi -= 10   # very large sheets: lower resolution, same physical size
     px = lambda cm: int(round(cm / 2.54 * dpi))
     png = cairosvg.svg2png(bytestring=txt.encode(), output_width=px(w), output_height=px(h), background_color="white")
     im = Image.open(io.BytesIO(png)).convert("L")
@@ -282,11 +340,15 @@ STEPS = {
  "skirt": ["Cut all pieces (grain line parallel to the selvedge).", "Sew the darts (if any) and the side seams, leaving an opening for a zip if needed.",
            "Attach the waistband and add the closure.", "Let a flared or circle skirt hang for 24 hours, then level and hem it. Press."],
 }
-def guide_text(garment, size, pcs, seam_cm, fabric, meas):
+def guide_text(garment, size, pcs, seam_cm, fabric, meas, hem_cm=0.0, facing=False, lining=False):
     kind = "trousers" if garment in ("Trousers", "Shorts", "Jumpsuit") else "skirt" if "Skirt" in garment else "top"
     lines = [f"{garment} - size {size}  (height {meas.get('height')}, bust {meas.get('bust')}, waist {meas.get('waist')}, hips {meas.get('hips')} cm)",
              f"Fabric type: {fabric}.  Seam allowance: {seam_cm} cm" + (" (dashed red line in the files)" if seam_cm else " (NOT included: add it when cutting)"), "",
-             "DRAFT PATTERN: sew a test garment (toile) in cheap fabric first.", "", "PIECES (cut 1 of each as drawn; left and right pieces are drawn separately)"]
+             "DRAFT PATTERN: sew a test garment (toile) in cheap fabric first.", "",
+             f"Hem allowance: {hem_cm} cm extra on the bottom edge (the black line is the finished hem fold; fold up to it)." if hem_cm else "Hem allowance: none (add it when cutting).",
+             "Neck facing pieces are included (cut in main fabric, iron interfacing on them, sew to the neckline, turn inside, understitch)." if facing else "",
+             "Lining pieces are included (cut in lining fabric). Make lining about 2 cm shorter than the outer hem and sew it in at the neckline/armholes; no vents, pockets or closure details are drafted." if lining else "",
+             "Note: darts/pockets/vents/linings other than the pieces listed here are not drafted.", "", "PIECES (cut 1 of each as drawn; left and right pieces are drawn separately)"]
     for i, pc in enumerate(pcs, 1):
         xs = [x for x, y in pc["poly"]]; ys = [y for x, y in pc["poly"]]
         lines.append(f"  #{i}: about {max(xs)-min(xs):.0f} x {max(ys)-min(ys):.0f} cm")
@@ -331,7 +393,7 @@ def solve_length(garment, opts, body_name, meas, key, target_cm, lo, hi):
     x = a + (target_cm - ha) * (b - a) / (hb - ha); x = min(max(x, lo), hi)
     return x, _tallest_cm(garment, {**opts, key: x}, body_name, meas)
 
-def build(garment, opts, body_name, sizes, seam_cm, outdir, paper="A4", fabric="Woven"):
+def build(garment, opts, body_name, sizes, seam_cm, outdir, paper="A4", fabric="Woven", hem_cm=0.0, facing=False, lining=False):
     """sizes: dict name -> dict(height,bust,waist,hips). Returns (preview_png, zip_path, info)."""
     os.makedirs(outdir, exist_ok=True)
     zpath = os.path.join(outdir, "pattern_files.zip"); zf = zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED)
@@ -344,7 +406,7 @@ def build(garment, opts, body_name, sizes, seam_cm, outdir, paper="A4", fabric="
             x, got = solve_length(garment, o, body_name, meas, spec["key"], spec["cm"], spec["lo"], spec["hi"])
             o[spec["key"]] = x; note = f" (length target {spec['cm']:.0f} cm, drafted {got:.0f} cm)"
         svg = make_svg(garment, o, body_name, meas, wd)
-        pcs = pieces_from_svg(svg, seam_cm)
+        pcs = pieces_from_svg(svg, seam_cm, hem_cm, facing, lining)
         slug = re.sub(r"[^A-Za-z0-9]+", "_", garment).strip("_") + "_" + name
         sv = os.path.join(outdir, slug + ".svg")
         placed, W, H = best_layout(pcs, seam_cm, name, sv, paper)
@@ -353,7 +415,7 @@ def build(garment, opts, body_name, sizes, seam_cm, outdir, paper="A4", fabric="
         aama = os.path.join(outdir, slug + "_AAMA.dxf"); write_aama(placed, aama, slug, name)
         for f in (sv, pdf, dxf, aama): zf.write(f, os.path.basename(f))
         info.append(f"{name}: {n} {paper} pages, {len(pcs)} pieces{note}")
-        gp = os.path.join(outdir, slug + "_guide.txt"); open(gp, "w").write(guide_text(garment, name, pcs, seam_cm, fabric, meas)); zf.write(gp, os.path.basename(gp))
+        gp = os.path.join(outdir, slug + "_guide.txt"); open(gp, "w").write(guide_text(garment, name, pcs, seam_cm, fabric, meas, hem_cm, facing, lining)); zf.write(gp, os.path.basename(gp))
         if first is None:
             first = os.path.join(outdir, "preview.png")
             cairosvg.svg2png(url=sv, write_to=first, output_width=700, background_color="white")
