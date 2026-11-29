@@ -95,8 +95,9 @@ with left:
             length = st.slider("Top length (1.2 waist, 1.9 hip, 2.5 tunic, 3.5 maxi)", 0.8, 3.5, float(engine.PRESETS[garment].get("shirt.length", r.get("shirt_length", 1.9))), 0.05)
         sleeve = st.slider("Sleeve length (0 sleeveless, 0.3 short, 1.0 long)", 0.0, 1.2, float(r.get("sleeve", 0.0 if engine.PRESETS[garment].get("sleeve.sleeveless") else engine.PRESETS[garment].get("sleeve.length", 0.3))), 0.05)
         neck = st.selectbox("Neckline", NECKS, index=NECKS.index(r["neck"]) if r.get("neck") in NECKS else 1)
-        depth = st.slider("Neckline depth (deeper than 1.0 breaks the draft)", 0.3, 1.0, min(1.0, max(0.3, float(r.get("neck_depth", 0.9)))), 0.05)
-        opts = {"shirt.length": length, "shirt.width": fit, "collar.f_collar": neck, "collar.fc_depth": depth}
+        depth = st.slider("Neckline depth (deeper than 1.0 breaks the draft)", 0.3, 1.0, min(1.0, max(0.3, float(r.get("neck_depth", 0.5 if garment in ("Jacket (approx.)", "Coat (approx.)") else 0.9)))), 0.05)
+        bdepth = st.slider("Back neckline depth (0 = normal high back neck, higher = deeper)", 0.0, 0.8, 0.1, 0.05)
+        opts = {"shirt.length": length, "shirt.width": fit, "collar.f_collar": neck, "collar.fc_depth": depth, "collar.bc_depth": bdepth}
         opts.update({"sleeve.sleeveless": True} if sleeve <= 0.05 else {"sleeve.sleeveless": False, "sleeve.length": sleeve})
         if combo in ("Skirt2", "PencilSkirt"):
             key = "skirt.length" if combo == "Skirt2" else "pencil-skirt.length"
@@ -182,7 +183,11 @@ with right:
     if custom:
         c = st.columns(4)
         extra = [("Mine", st.number_input("height", 100, 230, 168), st.number_input("bust/chest", 60, 180, 90), st.number_input("waist", 50, 170, 72), st.number_input("hips", 60, 180, 96))]
-    seam = st.slider("Seam allowance (cm, 0 = none)", 0.0, 3.0, 1.0 if fabric.startswith("Knit") else 1.5, 0.5)
+    seam = st.slider("Seam allowance (cm). Standard is 1 cm. 0 = none. The dashed red line is the cutting line, the black line is the sewing line.", 0.0, 3.0, 1.0, 0.5)
+    hemc = st.slider("Hem allowance (cm, extra on the bottom edge; 0 = none)", 0.0, 8.0, 3.0, 0.5)
+    is_top = garment in engine.UPPER
+    facing = st.checkbox("Add neck facing pieces", value=is_top) if is_top else False
+    lining = st.checkbox("Add lining pieces (copies of the main pieces in lining fabric; makes the sheet bigger)", value=False) if garment != "Trousers" and garment != "Shorts" else False
     paper = st.radio("Paper size", list(engine.PAPERS), horizontal=True)
     go = st.button("Make pattern", type="primary")
     if go:
@@ -191,17 +196,17 @@ with right:
         if not sizes: st.error("Pick at least one size."); st.stop()
         with st.spinner("Drafting..."):
             try:
-                prev, z, info = engine.build(garment, opts, body, sizes, seam, tempfile.mkdtemp(), paper, fabric)
+                prev, z, info = engine.build(garment, opts, body, sizes, seam, tempfile.mkdtemp(), paper, fabric, hemc, facing, lining)
             except Exception as e:
                 st.error("Could not build this exact combination (the draft engine failed). Try a shallower neckline, a different cut or length, then Make pattern again. Details: " + str(e)[:120]); st.stop()
         st.session_state.result = (prev, open(z, "rb").read(), info)
-        st.session_state.ctx = {"garment": garment, "body": body, "fit": fit_c, "fabric": fabric, "seam_cm": seam, "paper": paper, "sizes": list(sizes), "options": {k: str(v) for k, v in opts.items()}}
+        st.session_state.ctx = {"garment": garment, "body": body, "fit": fit_c, "fabric": fabric, "seam_cm": seam, "hem_cm": hemc, "facing": facing, "lining": lining, "paper": paper, "sizes": list(sizes), "options": {k: str(v) for k, v in opts.items()}}
     if "result" in st.session_state:
         prev, zbytes, info = st.session_state.result
         st.image(prev, caption="Preview of the first size (files are real scale)")
         st.text(info)
         st.download_button("Download zip (SVG, tiled PDF, DXF, AAMA-style DXF, guide)", zbytes, "pattern_files.zip", "application/zip")
-st.caption("Limits: simple garment families only (no pockets, collar stands, cuffs, pleats, linings). Dresses, jumpsuit, kaftan and coat are drafted from GarmentCode parts: see the Reliability line per garment. No wrap dress, no kids sizes yet. Sizes are typical values you can edit, not a standard. Grading = a fresh draft per size, not point-by-point rules. DXF opens in most CAD/pattern software; the AAMA-style DXF is untested with Gerber AccuMark.")
+st.caption("Limits: simple garment families only (no pockets, collar stands, cuffs, pleats, vents, lapels; lining and neck facing are plain copies/strips of the main pieces, not tailored). Dresses, jumpsuit, kaftan and coat are drafted from GarmentCode parts: see the Reliability line per garment. No wrap dress, no kids sizes yet. Sizes are typical values you can edit, not a standard. Grading = a fresh draft per size, not point-by-point rules. DXF opens in most CAD/pattern software; the AAMA-style DXF is untested with Gerber AccuMark.")
 
 
 # ---------------- feedback (private: stored server-side, not shown to other testers) ----------------
