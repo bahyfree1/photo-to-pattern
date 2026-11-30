@@ -125,10 +125,13 @@ with left:
 
     # ---- style variants (all from GarmentCode options; each tagged Solid / Approximate; none sewn-tested) ----
     vstat = []
+    collar_style = "None"
     with st.expander("Style variants (optional)"):
         st.caption("Solid = draws a clean, normal shape. Approximate = draws, but check it carefully on a test garment.")
         pre = engine.PRESETS[garment]
         if garment in engine.UPPER:
+            collar_style = st.selectbox("Collar (drawn as extra pieces, sized to the neckline)", engine.COLLARS, index=engine.COLLARS.index(r["collar"]) if r.get("collar") in engine.COLLARS else 0)
+            if collar_style != "None": vstat.append(("Collar: " + collar_style, "Approximate"))
             bn = st.selectbox("Back neckline", ["Same as front"] + NECKS, format_func=lambda x: x.replace("NeckHalf", ""))
             opts["collar.b_collar"] = neck if bn == "Same as front" else bn
             vstat.append(("Front neckline " + neck.replace("NeckHalf", ""), NECK_STATUS[neck]))
@@ -214,7 +217,7 @@ with right:
         if not sizes: st.error("Pick at least one size."); st.stop()
         with st.spinner("Drafting..."):
             try:
-                prev, z, info = engine.build(garment, opts, body, sizes, seam, tempfile.mkdtemp(), paper, fabric, hemc, facing, lining)
+                prev, z, info = engine.build(garment, opts, body, sizes, seam, tempfile.mkdtemp(), paper, fabric, hemc, facing, lining, collar_style)
             except Exception as e:
                 st.error("Could not build this exact combination (the draft engine failed). Try a shallower neckline, a different cut or length, then Make pattern again. Details: " + str(e)[:120]); st.stop()
         st.session_state.result = (prev, open(z, "rb").read(), info)
@@ -224,7 +227,7 @@ with right:
         st.image(prev, caption="Preview of the first size (files are real scale)")
         st.text(info)
         st.download_button("Download zip (SVG, tiled PDF, DXF, AAMA-style DXF, guide)", zbytes, "pattern_files.zip", "application/zip")
-st.caption("Limits: simple garment families only (no pockets, collar stands, cuffs, pleats, vents, lapels; lining and neck facing are plain copies/strips of the main pieces, not tailored). Dresses, jumpsuit, kaftan and coat are drafted from GarmentCode parts: see the Reliability line per garment. No wrap dress, no kids sizes yet. Sizes are typical values you can edit, not a standard. Grading = a fresh draft per size, not point-by-point rules. DXF opens in most CAD/pattern software; the AAMA-style DXF is untested with Gerber AccuMark.")
+st.caption("Limits: simple garment families only (no pockets, cuffs, collar styles other than the three drawn ones (stand+leaf, mandarin band, flat), pleats, vents, lapels; lining and neck facing are plain copies/strips of the main pieces, not tailored). Dresses, jumpsuit, kaftan and coat are drafted from GarmentCode parts: see the Reliability line per garment. No wrap dress, no kids sizes yet. Sizes are typical values you can edit, not a standard. Grading = a fresh draft per size, not point-by-point rules. DXF opens in most CAD/pattern software; the AAMA-style DXF is untested with Gerber AccuMark.")
 
 
 # ---------------- feedback (private: stored server-side, not shown to other testers) ----------------
