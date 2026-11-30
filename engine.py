@@ -59,7 +59,7 @@ STATUS[CAPE] = "Solid for the circle (plain geometry); the hood is approximate"
 def _arc(r, a0, a1, n=48):
     return [(r * math.sin(a0 + (a1 - a0) * i / n), r * math.cos(a0 + (a1 - a0) * i / n)) for i in range(n + 1)]
 
-def _mk_piece(coords, name, note, seam_cm, hem_cm, hem_pts=None, ang=0.0):
+def _mk_piece(coords, name, note, seam_cm, hem_cm, hem_pts=None, ang=0.0, label_pad=0.0):
     """Piece from a closed polygon (cm). Seam allowance by offset; hem allowance extra on hem_pts."""
     from shapely.geometry import LineString
     xs = [x for x, y in coords]; ys = [y for x, y in coords]
@@ -72,7 +72,7 @@ def _mk_piece(coords, name, note, seam_cm, hem_cm, hem_pts=None, ang=0.0):
         if hem_cm > 0 and hem_pts:
             g = _largest(g.union(LineString(hem_pts).buffer(hem_cm + seam_cm, cap_style=2, join_style=2))) or g
         sa = list(g.exterior.coords)
-    return {"path": _poly_path(coords), "poly": list(base.exterior.coords), "sa": sa, "ang": ang, "name": name, "notches": [], "note": note}
+    return {"path": _poly_path(coords), "poly": list(base.exterior.coords), "sa": sa, "ang": ang, "name": name, "notches": [], "note": note, "label_pad": label_pad}
 
 def cape_pieces(meas, cape, seam_cm, hem_cm, lining=False):
     """Circle cape from plain geometry: inner radius = (neck + 2 cm ease) / (2*pi*fraction); two pieces joined at the centre back."""
@@ -100,6 +100,60 @@ def cape_pieces(meas, cape, seam_cm, hem_cm, lining=False):
             extra.append(dict(pc, sa=ls, name="lining " + pc["name"], note="cut in lining fabric"))
         pcs += extra
     return pcs, f"circle cape: neck {neck:g} cm, inner radius {r:.1f} cm, outer radius {R:.0f} cm, {int(f*360)} degrees"
+
+
+COLLARS = ["None", "Shirt collar (stand + leaf)", "Mandarin / band collar", "Flat collar (Peter Pan)"]
+
+def _curve(x0, x1, y_end, y_mid, n=24):
+    """Smooth line from (x0,y_end) to (x1,y_end) sagging to y_mid in the middle (cm)."""
+    return [(x0 + (x1 - x0) * i / n, y_end + (y_mid - y_end) * math.sin(math.pi * i / n)) for i in range(n + 1)]
+
+def collar_pieces(neck_cm, style, seam_cm):
+    """Drawn collar pieces from the real neckline length (cm). Plain drafting geometry, approximate: check on a toile.
+    Collar stand: sewn to the neckline, shaped so its neck edge curves. Collar leaf: sewn to the top of the stand."""
+    N = max(30.0, float(neck_cm)); ov = 1.5   # 1.5 cm button overlap each end for band styles
+    pcs = []
+    if style.startswith("Shirt") or style.startswith("Mandarin"):
+        bh = 3.5 if style.startswith("Shirt") else 4.0
+        L = N + 2 * ov
+        bottom = _curve(0, L, 0.0, 0.0)  # placeholder, replaced below
+        # neck edge (bottom) curves down toward the middle, top edge curves less: gives the usual curved band
+        bot = [(x, bh + 0.0 + y) for x, y in _curve(0, L, 0.0, 1.2)]            # sewn to the neckline
+        top = [(x, y) for x, y in _curve(0, L, 0.0, 0.5)]                       # top edge, shorter curve
+        top = list(reversed(top))
+        poly = [(x, y) for x, y in bot] + top
+        pcs.append(_mk_piece(poly, "collar stand (band)" if style.startswith("Shirt") else "mandarin collar band",
+                             "cut 2 + 1 interfacing", seam_cm, 0.0, ang=0.0, label_pad=6.0))
+    if style.startswith("Shirt"):
+        L = N + 1.0; bh = 4.5; fh = 7.5            # leaf height at the back and at the front point
+        half = L / 2
+        # top (outer) edge: back centre height bh, front point at fh. Bottom (stand) edge: slight curve.
+        pts = []
+        pts += [(x, y) for x, y in [(0, 0)]]
+        # lower edge, left to right with a gentle curve
+        low = _curve(0, L, 0.0, 0.9)
+        pts = [(x, y) for x, y in low]
+        # right front point, top edge back along to the left front point
+        pts += [(L + 1.0, fh), ]
+        mid = [(L - (L * i / 24), bh + 0.0 + 0.7 * math.sin(math.pi * i / 24) * 0.0) for i in range(1, 24)]
+        # top edge: dip to bh in the middle, rising to fh at both ends
+        mid = [(L * (1 - i / 24), fh - (fh - bh) * math.sin(math.pi * i / 24) ** 0.7) for i in range(1, 24)]
+        pts += mid
+        pts += [(-1.0, fh)]
+        pcs.append(_mk_piece(pts, "collar leaf (top collar)", "cut 2 + 1 interfacing", seam_cm, 0.0, ang=0.0, label_pad=6.0))
+    if style.startswith("Flat"):
+        L = N + 1.0; w = 6.5; gap = 0.0
+        # Peter Pan: two halves joined at the back; drawn as one curved strip (cut 2 on fold is not used): full length, rounded front ends
+        n = 28
+        inner = [(L * i / n, 0.8 * math.sin(math.pi * i / n)) for i in range(n + 1)]
+        outer = []
+        for i in range(n + 1):
+            x = L * i / n
+            wy = w - 1.5 * abs(2 * i / n - 1) ** 2          # shallower in the middle, rounded at the front ends
+            outer.append((x, 0.8 * math.sin(math.pi * i / n) + wy))
+        poly = inner + list(reversed(outer))
+        pcs.append(_mk_piece(poly, "flat collar (Peter Pan)", "cut 2 + 1 interfacing", seam_cm, 0.0, ang=0.0, label_pad=6.0))
+    return pcs
 
 # Typical size tables (cm), editable in the UI. Rough industry-style values, not a standard.
 def _eu_women():
@@ -233,7 +287,61 @@ def _poly_path(coords):
     pts = [complex(x, y) for x, y in coords]
     return SPath(*[Line(pts[i], pts[(i + 1) % len(pts)]) for i in range(len(pts)) if pts[i] != pts[(i + 1) % len(pts)]])
 
-def pieces_from_svg(svg, seam_cm=0.0, hem_cm=0.0, facing=False, lining=False, facing_cm=6.0):
+
+def _narrow_neck(q, pname, spec, k, T, cur_pts):
+    """Collar shirts need a smaller neck hole than a tee. Re-cut one torso piece's neckline to a classic collar neck for neck circumference T (cm):
+    half-width T/6+0.5, front drop T/6+1.5, back drop 2.0, with the shoulder line extended (so the front and back shoulder seams still match).
+    Returns (new polygon coords, new neck curve points) or None if the shape is not what we expect."""
+    from shapely.ops import unary_union
+    pan = spec["panels"][pname]; v = pan["vertices"]; ed = pan["edges"]
+    e0, e1 = ed[k]["endpoints"]
+    p0, p1 = v[e0], v[e1]
+    # B = centre-front/back end (smaller |x| in the panel), A = shoulder end
+    b_is_start = abs(p0[0]) < abs(p1[0])
+    seg = q[k]
+    Bz, Az = (seg.start, seg.end) if b_is_start else (seg.end, seg.start)
+    n = len(q)
+    # neighbour edges: at B the centre line, at A the shoulder
+    def other_end(edge_idx, z):
+        s_, e_ = q[edge_idx].start, q[edge_idx].end
+        return e_ if abs(s_ - z) < 1e-6 else s_ if abs(e_ - z) < 1e-6 else None
+    cf = sh = None
+    for j in range(n):
+        if j == k: continue
+        if abs(q[j].start - Bz) < 1e-4 or abs(q[j].end - Bz) < 1e-4: cf = j
+        if abs(q[j].start - Az) < 1e-4 or abs(q[j].end - Az) < 1e-4: sh = j
+    if cf is None or sh is None: return None
+    Cz = other_end(cf, Bz); Sz = other_end(sh, Az)
+    if Cz is None or Sz is None: return None
+    u = Bz - Cz; u /= abs(u)
+    ab = Az - Bz; along = (ab * u.conjugate()).real          # component along u
+    perp = ab - along * u; a_old = abs(perp); vv = perp / a_old
+    w = Sz - Az; w /= abs(w)
+    wv = (w * vv.conjugate()).real
+    if wv < 0.3 or a_old < 3: return None
+    front = "ftorso" in pname
+    a_new = T / 6.0 + 0.5; d_new = (T / 6.0 + 1.5) if front else 2.0
+    if a_new >= a_old - 0.3: return None
+    sft = (a_old - a_new) / wv
+    A2 = Az - w * sft                                         # shoulder line extended toward the centre
+    along2 = ((A2 - Bz) * u.conjugate()).real
+    B2 = Bz + u * (along2 - d_new)
+    if (B2 - Bz) * u.conjugate() == 0 or ((B2 - Bz) * u.conjugate()).real < 0.2: return None   # new neckline must sit above the old one
+    # new neck curve B2 -> A2 : quarter ellipse (bulging down/inward)
+    cur = [B2 + vv * a_new * math.sin(t) + u * d_new * (1 - math.cos(t)) for t in [i * math.pi / 2 / 24 for i in range(25)]]
+    # centre end of the curve must sit on the centre line (it does: B2 is on it) and end at A2 (a_new across, d_new up)
+    old = [seg.point(i / 24) for i in range(25)]
+    if not b_is_start: old = old[::-1]                         # old[0] = B ... old[-1] = A
+    region = [(c.real, c.imag) for c in cur] + [(c.real, c.imag) for c in reversed(old)]  # A2..B2 side then back along the old curve
+    # region: B2 -> A2 (new curve), A2 -> A (top), A -> B (old curve reversed), B -> B2 (centre line)
+    region = [(c.real, c.imag) for c in cur] + [(Az.real, Az.imag)] + [(c.real, c.imag) for c in reversed(old)] + [(Bz.real, Bz.imag)]
+    g = Polygon(cur_pts).buffer(0).union(Polygon(region).buffer(0.001)).buffer(0.002).buffer(-0.002)
+    g = _largest(g)
+    if g is None: return None
+    newlen = sum(abs(cur[i + 1] - cur[i]) for i in range(24))
+    return list(g.exterior.coords), newlen
+
+def pieces_from_svg(svg, seam_cm=0.0, hem_cm=0.0, facing=False, lining=False, facing_cm=6.0, collar_T=None):
     """Main pieces + optional hem allowance (extra on the bottom edge), neck facings and lining copies."""
     paths, _ = svg2paths(svg)
     out = []
@@ -260,6 +368,15 @@ def pieces_from_svg(svg, seam_cm=0.0, hem_cm=0.0, facing=False, lining=False, fa
                     if "torso" in pname:
                         neck_edges = [k for k in free if k != low]
             except Exception: pass
+        new_path = None; neck_len_new = None
+        if collar_T and neck_edges and spec and pname and "torso" in pname:
+            try:
+                res = _narrow_neck(q, pname, spec, neck_edges[0], collar_T, poly)
+                if res:
+                    npoly, neck_len_new = res
+                    base = Polygon(npoly).buffer(0).simplify(0.03); poly = list(base.exterior.coords)
+                    new_path = _poly_path(poly[:-1])
+            except Exception: new_path = None; neck_len_new = None
         if seam_cm > 0 or (hem_cm > 0 and hem_edge is not None):
             g = base.buffer(seam_cm, join_style=2, mitre_limit=3) if seam_cm > 0 else base
             if hem_cm > 0 and hem_edge is not None:
@@ -271,7 +388,10 @@ def pieces_from_svg(svg, seam_cm=0.0, hem_cm=0.0, facing=False, lining=False, fa
         try:
             if spec and pname: notches = _notches(q, pname, spec)
         except Exception: notches = []
-        pc = {"path": q, "poly": poly, "sa": sa, "ang": ang, "name": _nice(pname), "notches": notches}
+        pc = {"path": new_path or q, "poly": poly, "sa": sa, "ang": ang, "name": _nice(pname), "notches": notches}
+        try: pc["neck_len"] = neck_len_new if neck_len_new else sum(q[k].length() for k in neck_edges)
+        except Exception: pc["neck_len"] = 0.0
+        pc["neck_narrowed"] = bool(neck_len_new)
         out.append(pc)
         if facing and neck_edges:
             try:
@@ -312,7 +432,7 @@ def pack(pieces, width, gap=2.5, seam=0.0):
     for pc in pieces:
         pts = pc["sa"] or pc["poly"]
         xs = [x for x, y in pts]; ys = [y for x, y in pts]
-        ps.append((pc, min(xs), min(ys), max(xs)-min(xs), max(ys)-min(ys)))
+        ps.append((pc, min(xs), min(ys), max(xs)-min(xs), max(ys)-min(ys) + pc.get('label_pad', 0.0)))
     ps.sort(key=lambda t: -t[4])
     x = y = rowh = 0; placed = []
     for pc, mx, my, w, h in ps:
@@ -339,7 +459,8 @@ def layout_svg(pieces, width, seam_cm, label, dst):
         note = pc.get("note", "cut 1").replace("cut 1 in ", "cut 1: ").replace("main fabric + interfacing", "main fabric + interf.")
         fs = 1.0; nch = max(8, int((w - 1.0) / (fs * 0.6)))
         lines = textwrap.wrap(f"#{i} {pc.get('name','')}", nch) + textwrap.wrap(note, nch) + ["grain line"]
-        ty = py + h / 2 + 2.0
+        pad = pc.get('label_pad', 0.0)
+        ty = (py + h - pad + 1.8) if pad else py + h / 2 + 2.0
         bw = min(w - 0.6, max(len(l_) for l_ in lines) * fs * 0.6 + 0.6)
         o.append(f'<rect x="{px + w/2 - bw/2:.1f}" y="{ty - 1.1:.1f}" width="{bw:.1f}" height="{len(lines)*1.25 + 0.3:.1f}" fill="white" fill-opacity="0.9"/>')
         for k, ln in enumerate(lines):
@@ -425,6 +546,7 @@ def guide_text(garment, size, pcs, seam_cm, fabric, meas, hem_cm=0.0, facing=Fal
              f"Hem allowance: {hem_cm} cm extra on the bottom edge (the black line is the finished hem fold; fold up to it)." if hem_cm else "Hem allowance: none (add it when cutting).",
              "Neck facing pieces are included (cut in main fabric, iron interfacing on them, sew to the neckline, turn inside, understitch)." if facing else "",
              "Lining pieces are included (cut in lining fabric). Make lining about 2 cm shorter than the outer hem and sew it in at the neckline/armholes; no vents, pockets or closure details are drafted." if lining else "",
+             "Collar pieces are included (cut in main fabric, iron interfacing on one layer of each, sew the layers right sides together, turn, press, then sew the stand to the neckline and the leaf to the stand). The neckline was re-cut smaller for the collar. Collar drafting is approximate: test it on a toile." if any("collar" in (p_.get("name") or "") or "mandarin" in (p_.get("name") or "") for p_ in pcs) else "",
              "Note: darts/pockets/vents/linings other than the pieces listed here are not drafted.", "", "PIECES (cut 1 of each as drawn; left and right pieces are drawn separately)"]
     for i, pc in enumerate(pcs, 1):
         xs = [x for x, y in pc["poly"]]; ys = [y for x, y in pc["poly"]]
@@ -470,7 +592,7 @@ def solve_length(garment, opts, body_name, meas, key, target_cm, lo, hi):
     x = a + (target_cm - ha) * (b - a) / (hb - ha); x = min(max(x, lo), hi)
     return x, _tallest_cm(garment, {**opts, key: x}, body_name, meas)
 
-def build(garment, opts, body_name, sizes, seam_cm, outdir, paper="A4", fabric="Woven", hem_cm=0.0, facing=False, lining=False):
+def build(garment, opts, body_name, sizes, seam_cm, outdir, paper="A4", fabric="Woven", hem_cm=0.0, facing=False, lining=False, collar="None"):
     """sizes: dict name -> dict(height,bust,waist,hips). Returns (preview_png, zip_path, info)."""
     os.makedirs(outdir, exist_ok=True)
     zpath = os.path.join(outdir, "pattern_files.zip"); zf = zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED)
@@ -489,7 +611,17 @@ def build(garment, opts, body_name, sizes, seam_cm, outdir, paper="A4", fabric="
             pcs, cinfo = cape_pieces(meas, o.get("__cape__", {}), seam_cm, hem_cm, lining); note = " (" + cinfo + ")"
         else:
             svg = make_svg(garment, o, body_name, meas, wd)
-            pcs = pieces_from_svg(svg, seam_cm, hem_cm, facing, lining)
+            want_collar = bool(collar and collar != "None" and garment in UPPER)
+            T = None
+            if want_collar:
+                T = (float(meas["neck"]) + 1.5) if meas.get("neck") else round(0.355 * meas["bust"] + 3.0, 1)
+            pcs = pieces_from_svg(svg, seam_cm, hem_cm, False if want_collar else facing, lining, collar_T=T)
+            if want_collar:
+                nl = sum(pc.get("neck_len", 0.0) for pc in pcs)
+                if not all(pc.get("neck_narrowed") for pc in pcs if "torso" in (pc.get("name") or "") or "bodice" in (pc.get("name") or "")):
+                    note += " (neckline could not be narrowed for the collar: it is drawn for the wide neckline, check the fit)"
+                cp = collar_pieces(nl if nl > 20 else 40.0, collar, seam_cm)
+                pcs += cp; note += f" (collar drawn for a {nl:.0f} cm neck opening)"
         slug = re.sub(r"[^A-Za-z0-9]+", "_", garment).strip("_") + "_" + name
         sv = os.path.join(outdir, slug + ".svg")
         placed, W, H = best_layout(pcs, seam_cm, name, sv, paper)
