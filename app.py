@@ -99,7 +99,7 @@ def make_ui():
                 seam = gr.Slider(0, 3, 1.5, step=0.5, label="Seam allowance (cm, 0 = none)")
                 go = gr.Button("Make pattern", variant="primary")
                 preview = gr.Image(label="Preview of first size (real scale in the files)")
-                files = gr.File(label="Download zip per size: SVG, tiled PDF (print at 100%), DXF, AAMA-style DXF, guide (pieces, fabric, steps)")
+                files = gr.File(label="Download zip per size: SVG, tiled PDF (print at 100%), DXF, AAMA/ASTM DXF (mm), guide (pieces, fabric, steps)")
                 info = gr.Textbox(label="Result", lines=3)
         def body_changed(b):
             return default_sizes(b), gr.update(choices=list(engine.SIZES[b]), value=[engine.DEFAULT_PICK[b]])
@@ -111,7 +111,7 @@ def make_ui():
         for c in ins: c.change(understood, ins[:1] + [body, length, fit_choice, fabric, sleeve, neck, neck_depth, pw, plen, skl], summary)
         fabric.change(lambda f: 1.0 if str(f).startswith("Knit") else 1.5, fabric, seam)
         go.click(go_run, ins + [sizes, picked, seam, paper], [preview, files, info])
-        gr.Markdown("**Limits:** simple garment families only (no pockets, collars with stands, cuffs, pleats, linings). Jacket is an approximation. Sizes are typical values you can edit, not a standard. DXF files open in most CAD/pattern software; the AAMA-style DXF is written to the AAMA layer convention but is untested with Gerber AccuMark.")
+        gr.Markdown("**Limits:** simple garment families only (no pockets, collars with stands, cuffs, pleats, linings). Jacket is an approximation. Sizes are typical values you can edit, not a standard. DXF files open in most CAD/pattern software; the AAMA/ASTM DXF (mm) is written to the AAMA layer convention but is untested with Gerber AccuMark.")
     return demo
 
 if __name__ == "__main__":
