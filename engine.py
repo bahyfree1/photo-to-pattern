@@ -557,23 +557,83 @@ def guide_text(garment, size, pcs, seam_cm, fabric, meas, hem_cm=0.0, facing=Fal
     lines += ["", "PRINTING: print the PDF at 100 percent (no scaling) and check the 10 x 10 cm square on page 1. Tape the pages together, row by row."]
     return "\n".join(lines)
 
-def write_aama(placed, dst, garment, size):
-    """AAMA/ASTM-style DXF (R12, layer 1 = piece outline, 7 = seam allowance, 8 = text, 14 = grain line).
-    NOT verified against Gerber AccuMark in this build: if it does not import, use the plain DXF."""
+def _ascii(t, n=None):
+    t = re.sub(r"[^A-Za-z0-9 _.,;:()+/-]", "", str(t).encode("ascii", "ignore").decode()).strip()
+    return t[:n] if n else t
+
+def write_astm(pcs, dst, style, size, seam_cm=0.0, size_of=None):
+    """DXF-AAMA / ASTM D6673 style file for Gerber AccuMark import (millimetres).
+    DXF R12, written through ezdxf's Gerber exporter. One block per piece, numbered layers:
+    1 = cut line (closed), 14 = sew line (only when there is seam allowance), 7 = grain, 4 = notch points, 15 = annotation.
+    Style System Text and Piece System Text on layer 1. NOT verified against Gerber AccuMark in this build."""
+    from ezdxf.addons import gerber_D6673
+    import datetime
     doc = ezdxf.new("R12"); msp = doc.modelspace()
-    for i, (pc, dx, dy, w, h, px, py) in enumerate(placed, 1):
-        pts = [(x+dx, -(y+dy)) for x, y in pc["poly"]]
-        msp.add_polyline2d(pts, close=True, dxfattribs={"layer": "1"})
-        if pc["sa"]:
-            msp.add_polyline2d([(x+dx, -(y+dy)) for x, y in pc["sa"]], close=True, dxfattribs={"layer": "7"})
-        for (a, b, nx, ny) in pc.get("notches", []):
-            msp.add_line((a+dx, -(b+dy)), (a+dx+nx*0.8, -(b+dy+ny*0.8)), dxfattribs={"layer": "4"})
-        cx, cy = px + w/2, -(py + h/2)
+    now = datetime.datetime.now()
+    sst = [f"Style Name: {_ascii(style, 20)}", f"Creation Date: {now:%d-%m-%Y}", f"Creation Time: {now:%H:%M}",
+           "Author: photo2pattern;;1.0", f"Sample Size: {_ascii(size)}", "Grade Rule Table: ", "Units: METRIC",
+           "ASTM/D13 Proposal 1 Version: 15", "Curve Tolerance: 0.25"]
+    for k, t in enumerate(sst):
+        msp.add_text(t, dxfattribs={"layer": "1", "height": 4, "insert": (0, -k * 6)})
+    used = set()
+    for i, pc in enumerate(pcs, 1):
+        cut = pc["sa"] or pc["poly"]
+        net = pc["poly"] if pc["sa"] else None
+        ox = min(x for x, y in cut); oy = max(y for x, y in cut)
+        T = lambda x, y: (round((x - ox) * 10, 2), round((oy - y) * 10, 2))
+        base = _ascii(pc.get("name") or "piece").replace(" ", "_")[:16] or "piece"
+        if size_of:   # nested multi-size file: size name in the piece name
+            sz = _ascii(size_of[i-1]).replace(" ", "")[:6]
+            nm = f"{base[:19-len(sz)]}_{sz}"
+            k = 2
+            while nm in used: nm = f"{base[:17-len(sz)]}{k}_{sz}"; k += 1
+        else:
+            nm = f"{base}_{i}"[:20]
+        used.add(nm)
+        blk = doc.blocks.new(nm)
+        def poly(pts):
+            p = [T(x, y) for x, y in pts]
+            if p[0] != p[-1]: p.append(p[0])
+            return p
+        blk.add_polyline2d(poly(cut)[:-1], close=True, dxfattribs={"layer": "1"})
+        if net: blk.add_polyline2d(poly(net)[:-1], close=True, dxfattribs={"layer": "14"})
         gx, gy, gdx, gdy = grain(pc)
-        msp.add_line((gx+dx-gdx, -(gy+dy-gdy)), (gx+dx+gdx, -(gy+dy+gdy)), dxfattribs={"layer": "14"})
-        for j, t in enumerate((f"Piece Name: {(pc.get('name') or 'piece').replace(' ', '_')}_{i}", f"Size: {size}", "Quantity: 1", "Annotation: cut 1 (check grain)")):
-            msp.add_text(t, dxfattribs={"layer": "8", "height": 1.0, "insert": (cx - 6, cy - 2 - j*1.4)})
-    doc.saveas(dst)
+        blk.add_line(T(gx - gdx, gy - gdy), T(gx + gdx, gy + gdy), dxfattribs={"layer": "7"})
+        d = seam_cm if pc["sa"] else 0.0
+        for (a, b, nx, ny) in pc.get("notches", []):
+            blk.add_point(T(a + nx * d, b + ny * d), dxfattribs={"layer": "4"})
+        mat = "Lining" if "lining" in (pc.get("name") or "") else "Main fabric"
+        cx, cy = T(gx, gy)
+        pst = [f"Piece Name: {nm}", "Quantity: 1,0", "Rotation: 0", "Flip: N", "Tilt: 0", "Fold: N", f"Material: {mat}"]
+        for k, t in enumerate(pst):
+            blk.add_text(t, dxfattribs={"layer": "1", "height": 4, "insert": (cx + 5, cy - k * 6)})
+        note = _ascii(pc.get("note") or "")
+        if note: blk.add_text(note[:60], dxfattribs={"layer": "15", "height": 4, "insert": (cx + 5, cy - 7 * 6 - 6)})
+        msp.add_blockref(nm, (0, 0))
+    gerber_D6673.export_file(doc, dst)
+
+def check_astm(path, pcs):
+    """Read the file back and verify structure. Returns (ok, message)."""
+    d = ezdxf.readfile(path)
+    blocks = [b for b in d.blocks if not b.name.startswith("*")]
+    if len(blocks) != len(pcs): return False, f"{len(blocks)} blocks for {len(pcs)} pieces"
+    for b, pc in zip(blocks, pcs):
+        cut = pc["sa"] or pc["poly"]
+        lay = {}
+        for e in b: lay.setdefault(e.dxf.layer, []).append(e)
+        for need in ("1", "7"):
+            if need not in lay: return False, f"{b.name}: layer {need} missing"
+        bnd = [e for e in lay["1"] if e.dxftype() == "POLYLINE"]
+        if len(bnd) != 1 or not bnd[0].is_closed: return False, f"{b.name}: boundary not one closed polyline"
+        pts = [v.dxf.location for v in bnd[0].vertices]
+        w = max(p.x for p in pts) - min(p.x for p in pts); h = max(p.y for p in pts) - min(p.y for p in pts)
+        ew = (max(x for x, y in cut) - min(x for x, y in cut)) * 10; eh = (max(y for x, y in cut) - min(y for x, y in cut)) * 10
+        if abs(w - ew) > 0.5 or abs(h - eh) > 0.5: return False, f"{b.name}: size {w:.1f}x{h:.1f} mm, expected {ew:.1f}x{eh:.1f}"
+        if sum(1 for e in lay["1"] if e.dxftype() == "TEXT" and e.dxf.text.startswith("Piece Name:")) != 1: return False, f"{b.name}: piece text missing"
+        if len(b.name) > 20: return False, f"{b.name}: name over 20 characters"
+    txt = open(path, errors="ignore").read()
+    if "Units: METRIC" not in txt or "Style Name:" not in txt: return False, "style text missing"
+    return True, f"{len(blocks)} pieces, mm, closed cut lines, grain lines, piece and style text present"
 
 
 def _tallest_cm(garment, opts, body_name, meas):
@@ -597,6 +657,7 @@ def build(garment, opts, body_name, sizes, seam_cm, outdir, paper="A4", fabric="
     os.makedirs(outdir, exist_ok=True)
     zpath = os.path.join(outdir, "pattern_files.zip"); zf = zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED)
     first = None; info = []
+    all_pcs, all_sz = [], []
     for name, meas in sizes.items():
         wd = tempfile.mkdtemp(dir=outdir)
         o = dict(opts); note = ""
@@ -627,13 +688,27 @@ def build(garment, opts, body_name, sizes, seam_cm, outdir, paper="A4", fabric="
         placed, W, H = best_layout(pcs, seam_cm, name, sv, paper)
         pdf = os.path.join(outdir, slug + "_" + paper.replace(" ", "") + ".pdf"); n = tile_pdf(sv, pdf, paper=paper)
         dxf = os.path.join(outdir, slug + ".dxf"); write_dxf(placed, dxf)
-        aama = os.path.join(outdir, slug + "_AAMA.dxf"); write_aama(placed, aama, slug, name)
+        aama = os.path.join(outdir, slug + "_AAMA.dxf"); write_astm(pcs, aama, slug, name, seam_cm)
+        try: _ok, _msg = check_astm(aama, pcs)
+        except Exception as _e: _ok, _msg = False, str(_e)[:80]
+        note += " [AAMA file check " + ("OK: " if _ok else "FAILED: ") + _msg + "]"
         for f in (sv, pdf, dxf, aama): zf.write(f, os.path.basename(f))
+        all_pcs += pcs; all_sz += [name] * len(pcs)
         info.append(f"{name}: {n} {paper} pages, {len(pcs)} pieces{note}")
         gp = os.path.join(outdir, slug + "_guide.txt"); open(gp, "w").write(guide_text(garment, name, pcs, seam_cm, fabric, meas, hem_cm, facing, lining)); zf.write(gp, os.path.basename(gp))
         if first is None:
             first = os.path.join(outdir, "preview.png")
             cairosvg.svg2png(url=sv, write_to=first, output_width=700, background_color="white")
         shutil.rmtree(wd, ignore_errors=True)
+    if len(sizes) > 1 and all_pcs:   # nested sizes: every size in one file, size in the piece name (no grade rules)
+        try:
+            gname = re.sub(r"[^A-Za-z0-9]+", "_", garment).strip("_")
+            nest = os.path.join(outdir, gname + "_ALL_SIZES_nested_AAMA.dxf")
+            write_astm(all_pcs, nest, gname, "ALL", seam_cm, size_of=all_sz)
+            _ok, _msg = check_astm(nest, all_pcs)
+            zf.write(nest, os.path.basename(nest))
+            info.append("All sizes in one AAMA file (nested outlines, NOT graded rules): " + ("check OK, " if _ok else "CHECK FAILED: ") + _msg)
+        except Exception as _e:
+            info.append("Nested multi-size AAMA file skipped: " + str(_e)[:80])
     zf.close()
     return first, zpath, "\n".join(info)
