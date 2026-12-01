@@ -226,8 +226,8 @@ with right:
         prev, zbytes, info = st.session_state.result
         st.image(prev, caption="Preview of the first size (files are real scale)")
         st.text(info)
-        st.download_button("Download zip (SVG, tiled PDF, DXF, AAMA-style DXF, guide)", zbytes, "pattern_files.zip", "application/zip")
-st.caption("Limits: simple garment families only (no pockets, cuffs, collar styles other than the three drawn ones (stand+leaf, mandarin band, flat), pleats, vents, lapels; lining and neck facing are plain copies/strips of the main pieces, not tailored). Dresses, jumpsuit, kaftan and coat are drafted from GarmentCode parts: see the Reliability line per garment. No wrap dress, no kids sizes yet. Sizes are typical values you can edit, not a standard. Grading = a fresh draft per size, not point-by-point rules. DXF opens in most CAD/pattern software; the AAMA-style DXF is untested with Gerber AccuMark.")
+        st.download_button("Download zip (SVG, tiled PDF, DXF, AAMA/ASTM DXF for Gerber, guide)", zbytes, "pattern_files.zip", "application/zip")
+st.caption("Limits: simple garment families only (no pockets, cuffs, collar styles other than the three drawn ones (stand+leaf, mandarin band, flat), pleats, vents, lapels; lining and neck facing are plain copies/strips of the main pieces, not tailored). Dresses, jumpsuit, kaftan and coat are drafted from GarmentCode parts: see the Reliability line per garment. No wrap dress, no kids sizes yet. Sizes are typical values you can edit, not a standard. Grading = a fresh draft per size, not point-by-point rules. DXF opens in most CAD/pattern software; the AAMA/ASTM DXF (millimetres, one block per piece, numbered layers) is checked for structure but still untested with Gerber AccuMark. In AccuMark import it as ASTM/AAMA DXF, metric (mm), scale 1:1, and choose the storage area first. Notches are points on layer 4; the boundary on layer 1 is the cut line (with seam allowance) and layer 14 is the sew line.")
 
 
 # ---------------- feedback (private: stored server-side, not shown to other testers) ----------------
