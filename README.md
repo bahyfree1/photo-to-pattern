@@ -1,24 +1,89 @@
-# Photo to Pattern (beta)
-Free web tool: choose a garment (or let a photo suggest it), set style and measurements, get a real-scale sewing pattern as SVG, A4-tiled PDF, DXF and an AAMA-style DXF, for several sizes at once, with optional seam allowance.
+# Photo to Pattern
 
-Pattern geometry: [GarmentCode](https://github.com/maria-korosteleva/GarmentCode) (MIT, ETH Zurich), shipped unchanged in `vendor_GarmentCode.b64.txt` (base64 of a tar.xz, unpacked at startup; its MIT license is inside).
+Draft a real-scale sewing pattern from a garment photo, or from measurements you type.
 
-Limits: draft quality, simple garment families, no pockets/cuffs/pleats/vents, jacket is approximate, AAMA-style DXF untested with Gerber AccuMark. Make a test garment first.
+Free and open source. No account, no paid API needed: the drafting itself runs on your machine. It gives you pattern pieces as SVG, a tiled PDF you print at 100% and tape together, plain DXF, and an AAMA/ASTM DXF for pattern software such as Gerber AccuMark.
 
-Web app (Streamlit): `pip install -r requirements.txt && streamlit run streamlit_app.py`
-Alternative Gradio UI: `pip install gradio pandas && python app.py`
-Optional photo auto-reading: set env var `GEMINI_API_KEY` (free key from Google AI Studio) as a secret (`GEMINI_API_KEY`); without it the tool works with manual options.
+[العربية](README.ar.md)
 
-## Features
-19 garment types (including a circle cape with optional hood) (tops, trousers, skirts, 6 dresses, jumpsuit, kaftan/abaya, coat), each labelled Solid or Approximate. Style variants (necklines, sleeves, skirt shapes, fit), set a length in cm per size, notches and piece names, women EU 32-54 and men XS-3XL size charts, tiled A4/Letter/A3 PDF. DXF output is checked with ezdxf (no audit errors, closed outlines, real cm scale); the AAMA-style DXF has not been tested in Gerber AccuMark. Not done: kids sizes, wrap dress, piece editing.
+![The app](screenshots/01-app.png)
 
-## Added after tester feedback (Nov 29)
-Seam allowance default is now 1 cm (dashed red line = cutting line, black = sewing line). Separate hem allowance on the bottom edge (default 3 cm). Optional neck facing pieces and optional lining pieces (plain copies of the main pieces, shorten the lining 2 cm at the hem). Back neckline depth slider (default shallow); jacket and coat default to a shallower front neckline. Not drafted: hem details such as vents, bands or pockets from a photo, tailored lining.
+**Beta.** The drafts are simple and approximate, and the fit is a rule of thumb. Sew a test garment in cheap fabric before you cut your real one.
 
-## Feedback
-The app has a private feedback form. Submissions go to a private repository, not shown to other testers.
+## Quick start
 
-## Licences and credits
-- GarmentCode (MIT, ETH Zurich): see LICENSE-GarmentCode.txt.
-- Fit selector (Fitted/Regular/Loose/Coat) sets ease in cm at the bust (our own rule-of-thumb values, editable); optional extra measurements (sleeve, back waist length, hip depth, neck) scale the draft against typical ratios.
-- Ideas about ease and workflow were studied from public docs only. No proprietary code or assets are used. FreeSewing (MIT) and Seamly2D (GPL-3+, no code copied) were reviewed for approach only.
+```bash
+pip install -r requirements.txt && streamlit run streamlit_app.py
+```
+
+Open <http://localhost:8501>. On Debian/Ubuntu the Cairo library is also needed (`sudo apt install libcairo2 libffi-dev`); that is what `packages.txt` installs on Streamlit Community Cloud.
+
+There is a second, plainer interface if you prefer Gradio:
+
+```bash
+pip install gradio pandas && python app.py
+```
+
+Tested on Linux with Python 3.10-3.12. On Windows, `cairosvg` needs the Cairo DLLs, so Linux or WSL is the easy path.
+
+## What you get
+
+Pick a garment, a size or your own measurements, then press **Make pattern**:
+
+- `preview` image of every piece, with grain lines and piece names
+- **SVG** of the whole layout, real scale in cm
+- **PDF** tiled onto A4, Letter or A3 with crop marks, a 10 x 10 cm check square and "row 1 col 1" style labels, so you can verify the print size
+- **DXF** (R12) that opens in most CAD and pattern programs
+- **AAMA/ASTM DXF**: one block per piece in millimetres, numbered layers (1 = cut line, 4 = notches, 14 = sew line), grain lines and text, multi-size in one file
+- a short `guide.txt` with the options used
+
+![Result](screenshots/02-result.png)
+
+![A printed tile](screenshots/03-print-page.png)
+
+Seam allowance defaults to 1 cm (dashed red line = cutting line, solid black = sewing line). Hem allowance, neck facings and a plain lining option are separate switches. Sizes are typical body measurements you can edit; grading is a fresh draft per size, not point-by-point grading rules.
+
+## How a photo becomes a pattern
+
+Worth being clear about, because "photo to pattern" sounds like more than it is:
+
+1. The photo is sent to a vision model (free Cloudflare Workers AI, with Google Gemini as a backup) with a fixed question: which garment family is this, how long, sleeve length, neckline type and depth, how loose. It answers with a small JSON guess.
+2. That guess only fills in the dropdowns. The pattern itself is **drafted parametrically**: your measurements plus the style options go into [GarmentCode](https://github.com/maria-korosteleva/GarmentCode) programs, which produce the piece outlines.
+3. Nothing is measured off the photo. There is no 3D reconstruction, no silhouette tracing, no dart or pocket detection.
+
+So a photo can save you a minute of choosing options. It cannot copy a design. Expect the family, sleeve length and general looseness to be right most of the time, and the neckline and exact proportions to need correcting by hand. Always check every field against the photo before drafting.
+
+Without any key the tool works completely, by hand: choose the garment type and options yourself and the photo is just a reference image.
+
+To switch photo reading on, copy `.env.example` to `.env` (or use Streamlit secrets) and fill in either:
+
+- `CF_ACCOUNT_ID` + `CF_API_TOKEN` for Cloudflare Workers AI (free tier, no card), or
+- `GEMINI_API_KEY` for Google AI Studio.
+
+## Honest limits
+
+- **Simple garment families only.** No pockets, cuffs, pleats, vents or lapels. Lining and neck facings are plain copies or strips of the main pieces, not tailored.
+- **Reliability is labelled per garment in the app.** Tops, trousers, shorts, skirts and simple dresses are marked Solid; jacket, jumpsuit, kaftan, coat and the unusual skirt shapes are marked Approximate.
+- **Fit from a photo is a guess.** It reads looseness, not how the garment actually hangs.
+- **Sizes are typical values, not a standard.** They come from common size charts and are editable.
+- **The AAMA/ASTM DXF is structure-checked, not Gerber-tested.** The exporter checks block count, closed outlines, layers and units. It has not been round-tripped through Gerber AccuMark. If you import it there: ASTM/AAMA DXF, metric (mm), scale 1:1, choose a storage area first.
+- **Not done yet:** kids sizes, wrap dress, editing a single piece by hand, true multi-size nesting.
+- **Beta.** Tester feedback so far has been about collars, seam and hem allowance, facings, lining and label overlap. Expect more.
+
+If you need a pattern you can trust for production, take these drafts to a pattern maker, or use established pattern software.
+
+## Feedback form (optional)
+
+The app has a feedback box for testers: text, file attachments or a voice note. With `FEEDBACK_REPO` and `FEEDBACK_TOKEN` set (a fine-grained token that can write to a private repo), each note is committed there privately; without them the form is disabled and says so.
+
+## Licence
+
+MIT for this project, see [LICENSE](LICENSE).
+
+The pattern geometry is [GarmentCode](https://github.com/maria-korosteleva/GarmentCode) by Maria Korosteleva (MIT, ETH Zurich), shipped unchanged in `vendor_GarmentCode.b64.txt` (base64 of a tar.xz, unpacked at startup); its licence is in [LICENSE-GarmentCode.txt](LICENSE-GarmentCode.txt).
+
+FreeSewing (MIT) and Seamly2D (GPL-3+) were studied for approach only; no code from them is included. Ideas about ease values and workflow came from public documentation.
+
+## Contributing
+
+Issues with a photo, the options you chose and a picture of the printed result are the most useful thing you can send. Draft quality is where this needs work.

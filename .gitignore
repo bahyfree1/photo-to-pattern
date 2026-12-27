@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+vendor/
+outputs/
+pattern_files.zip
+.env
+.streamlit/secrets.toml
+.DS_Store

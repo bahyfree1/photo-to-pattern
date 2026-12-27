@@ -233,8 +233,8 @@ st.caption("Limits: simple garment families only (no pockets, cuffs, collar styl
 # ---------------- feedback (private: stored server-side, not shown to other testers) ----------------
 import datetime, secrets as _sec
 def _fb_conf():
-    try: return st.secrets["FEEDBACK_REPO"], st.secrets["FEEDBACK_TOKEN"]
-    except Exception: return None
+    repo, tok = _secret("FEEDBACK_REPO"), _secret("FEEDBACK_TOKEN")
+    return (repo, tok) if repo and tok else None
 def _fb_put(repo, token, path, data):
     req = urllib.request.Request(f"https://api.github.com/repos/{repo}/contents/{path}", method="PUT",
         data=json.dumps({"message": "feedback", "content": base64.b64encode(data).decode()}).encode(),
